@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_OPTIONS: '--max-old-space-size=4096'
+
+jobs:
+  verify:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+          cache-dependency-path: writer/package-lock.json
+
+      - name: Install dependencies
+        working-directory: writer
+        run: npm ci --ignore-scripts
+
+      - name: Typecheck, lint, test, and build CLI/TUI
+        working-directory: writer
+        run: npm run verify
+
+      - name: Build Desktop (Electron + Frontend)
+        working-directory: writer
+        run: npm run build

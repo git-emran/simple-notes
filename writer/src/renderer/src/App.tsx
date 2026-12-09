@@ -48,6 +48,9 @@ import {
   accentColorAtom,
   transparentBgAtom,
   isCommandPaletteOpenAtom,
+  syncKanbanFromCoreAtom,
+  syncMetadataFromCoreAtom,
+  handleExternalVaultChangeAtom,
   type EditorTab,
   toCssFontFamily,
   getEditorFontStack
@@ -146,6 +149,18 @@ const App = () => {
   const [rememberLastState] = useAtom(rememberLastStateAtom)
   const setIsDarkMode = useSetAtom(isDarkModeAtom)
   const setIsCommandPaletteOpen = useSetAtom(isCommandPaletteOpenAtom)
+  const syncKanbanFromCore = useSetAtom(syncKanbanFromCoreAtom)
+  const syncMetadataFromCore = useSetAtom(syncMetadataFromCoreAtom)
+  const handleExternalVaultChange = useSetAtom(handleExternalVaultChangeAtom)
+
+  useEffect(() => {
+    void syncKanbanFromCore()
+    void syncMetadataFromCore()
+    if (!window.context?.onVaultChanged) return
+    return window.context.onVaultChanged((payload) => {
+      void handleExternalVaultChange(payload)
+    })
+  }, [handleExternalVaultChange, syncKanbanFromCore, syncMetadataFromCore])
 
   /* Startup session state loading / resetting */
   // eslint-disable-next-line react-hooks/exhaustive-deps

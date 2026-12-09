@@ -7,7 +7,8 @@ import {
     kanbanStateAtom,
     normalizeKanbanState,
 } from "@renderer/store/kanbanStore";
-import { useAtom } from "jotai";
+import { saveKanbanToCoreAtom, syncKanbanFromCoreAtom } from "@renderer/store";
+import { useAtomValue, useSetAtom } from "jotai";
 import { motion } from "motion/react";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { FaFire } from "react-icons/fa";
@@ -19,15 +20,14 @@ import { TaskDetailsPanel } from "./TaskDetailsPanel";
 export type KanbanCardWithColumn = KanbanCard & { column: string };
 
 export const KanbanBoard = () => {
-  const [storedState, setState] = useAtom(kanbanStateAtom);
+  const storedState = useAtomValue(kanbanStateAtom);
+  const setState = useSetAtom(saveKanbanToCoreAtom);
+  const syncKanbanFromCore = useSetAtom(syncKanbanFromCoreAtom);
   const state = useMemo(() => normalizeKanbanState(storedState), [storedState]);
 
   useEffect(() => {
-    const normalized = normalizeKanbanState(storedState);
-    if (JSON.stringify(normalized) !== JSON.stringify(storedState)) {
-      setState(normalized);
-    }
-  }, [setState, storedState]);
+    void syncKanbanFromCore();
+  }, [syncKanbanFromCore]);
 
   const [newColumnTitle, setNewColumnTitle] = useState("");
   const [isWorkspaceModalOpen, setIsWorkspaceModalOpen] = useState(false);

@@ -1,4 +1,11 @@
-import { NoteContent, NoteInfo, FileNode } from './models'
+import type {
+  FileNode,
+  KanbanState,
+  NoteContent,
+  NoteInfo,
+  NoteSearchMatch,
+  NoteStatus
+} from '@writr/core/domain'
 
 export type GetNotes = () => Promise<NoteInfo[]>
 export type ReadNote = (title: NoteInfo['title']) => Promise<NoteContent>
@@ -126,4 +133,40 @@ export type SystemThemeInfo = {
 
 export type SetThemeSource = (source: NativeThemeSource) => Promise<boolean>
 export type GetSystemThemeInfo = () => Promise<SystemThemeInfo>
+
+export type NoteMetadataSnapshot = {
+  statuses: Record<string, NoteStatus>
+  tags: Record<string, string>
+  pinned: string[]
+}
+
+export type VaultExternalChangeEvent = {
+  eventType: 'rename' | 'change'
+  path: string
+  kind: 'note' | 'board' | 'metadata' | 'other'
+}
+
+export type GetKanbanState = () => Promise<KanbanState>
+export type SaveKanbanState = (state: KanbanState) => Promise<KanbanState>
+export type ImportLegacyKanbanState = (
+  legacyState: unknown
+) => Promise<{ migrated: boolean; state: KanbanState }>
+
+export type GetVaultMetadata = () => Promise<NoteMetadataSnapshot>
+export type SetNoteStatus = (notePath: string, status: NoteStatus | null | '') => Promise<NoteMetadataSnapshot>
+export type SetNoteTag = (notePath: string, tag: string | null) => Promise<NoteMetadataSnapshot>
+export type ToggleNotePin = (notePath: string, pinned?: boolean) => Promise<NoteMetadataSnapshot>
+export type ImportLegacyMetadata = (legacy: {
+  statuses?: Record<string, NoteStatus>
+  tags?: Record<string, string>
+  pinned?: string[]
+}) => Promise<{ migrated: boolean; snapshot: NoteMetadataSnapshot }>
+
+export type SearchVaultNotes = (options: {
+  query: string
+  status?: string
+  tag?: string
+  limit?: number
+}) => Promise<NoteSearchMatch[]>
+
 

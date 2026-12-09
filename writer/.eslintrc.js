@@ -35,5 +35,5 @@ module.exports = {
     'no-console': 'warn',
     'no-unused-vars': 'off' // Use TypeScript version instead
   },
-  ignorePatterns: ['node_modules/', 'dist/', 'out/']
+  ignorePatterns: ['node_modules/', 'dist/', 'dist-test/', 'out/', 'release/']
 }

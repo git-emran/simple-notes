@@ -13,7 +13,29 @@ env:
   NODE_OPTIONS: '--max-old-space-size=4096'
 
 jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+          cache-dependency-path: writer/package-lock.json
+
+      - name: Install dependencies
+        working-directory: writer
+        run: npm ci --ignore-scripts
+
+      - name: Run full verification gate
+        working-directory: writer
+        run: npm run verify
+
   build-macos:
+    needs: verify
     runs-on: macos-latest
     strategy:
       matrix:
@@ -48,6 +70,7 @@ jobs:
           path: writer/dist/*.dmg
 
   build-windows:
+    needs: verify
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -77,6 +100,7 @@ jobs:
           path: writer/dist/*.exe
 
   build-linux:
+    needs: verify
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -108,8 +132,79 @@ jobs:
             writer/dist/*.deb
             writer/dist/*.snap
 
+  build-terminal:
+    needs: verify
+    strategy:
+      matrix:
+        include:
+          - os: macos-latest
+            artifact: writr-darwin-arm64
+            target: bun-darwin-arm64
+            verify_bin: true
+          - os: macos-latest
+            artifact: writr-darwin-x64
+            target: bun-darwin-x64
+            verify_bin: false
+          - os: ubuntu-latest
+            artifact: writr-linux-x64
+            target: bun-linux-x64
+            verify_bin: true
+            pack_npm: true
+          - os: windows-latest
+            artifact: writr-windows-x64.exe
+            target: bun-windows-x64
+            verify_bin: true
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+          cache-dependency-path: writer/package-lock.json
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies
+        working-directory: writer
+        run: npm ci --ignore-scripts
+
+      - name: Build core & terminal package
+        working-directory: writer
+        run: npm run build:terminal
+
+      - name: Compile standalone CLI/TUI binary (${{ matrix.artifact }})
+        working-directory: writer/apps/terminal
+        env:
+          OUT_FILE: dist/${{ matrix.artifact }}
+          BUN_TARGET: ${{ matrix.target }}
+        run: npm run build:standalone
+
+      - name: Verify compiled CLI/TUI binary
+        if: matrix.verify_bin == true
+        working-directory: writer/apps/terminal
+        shell: bash
+        run: ./dist/${{ matrix.artifact }} --version
+
+      - name: Pack npm tarball
+        if: matrix.pack_npm == true
+        working-directory: writer
+        run: npm pack --workspace=apps/terminal --pack-destination=apps/terminal/dist
+
+      - name: Upload terminal artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: terminal-${{ matrix.artifact }}
+          path: |
+            writer/apps/terminal/dist/${{ matrix.artifact }}
+            writer/apps/terminal/dist/*.tgz
+
   release:
-    needs: [build-macos, build-windows, build-linux]
+    needs: [build-macos, build-windows, build-linux, build-terminal]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -120,7 +215,7 @@ jobs:
           path: artifacts
 
       - name: List artifacts
-        run: find artifacts -type f | head -20
+        run: find artifacts -type f | head -30
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
@@ -133,5 +228,7 @@ jobs:
             artifacts/**/*.AppImage
             artifacts/**/*.deb
             artifacts/**/*.snap
+            artifacts/**/writr-*
+            artifacts/**/*.tgz
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

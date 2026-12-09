@@ -1,6 +1,12 @@
-import { NOTE_STATUS_VALUES } from '@renderer/constants/noteStatus'
-import { movePathAtom, noteStatusByPathAtom, noteTagByPathAtom } from '@renderer/store'
-import { useAtom, useSetAtom } from 'jotai'
+import { NOTE_STATUS_VALUES, type NoteStatus } from '@renderer/constants/noteStatus'
+import {
+  movePathAtom,
+  noteStatusByPathAtom,
+  noteTagByPathAtom,
+  setNoteStatusAtom,
+  setNoteTagAtom
+} from '@renderer/store'
+import { useAtomValue, useSetAtom } from 'jotai'
 import { useCallback, useEffect, useState } from 'react'
 import type { SelectedNote, ViewRef } from './types'
 
@@ -10,8 +16,10 @@ interface UseNoteMetadataParams {
 }
 
 export function useNoteMetadata({ selectedNote, viewRef }: UseNoteMetadataParams) {
-  const [noteStatuses, setNoteStatuses] = useAtom(noteStatusByPathAtom)
-  const [noteTags, setNoteTags] = useAtom(noteTagByPathAtom)
+  const noteStatuses = useAtomValue(noteStatusByPathAtom)
+  const noteTags = useAtomValue(noteTagByPathAtom)
+  const setNoteStatus = useSetAtom(setNoteStatusAtom)
+  const setNoteTag = useSetAtom(setNoteTagAtom)
   const movePath = useSetAtom(movePathAtom)
 
   const [isExportingPdf, setIsExportingPdf] = useState(false)
@@ -82,17 +90,10 @@ export function useNoteMetadata({ selectedNote, viewRef }: UseNoteMetadataParams
       const notePath = selectedNote?.path
       if (!notePath) return
 
-      setNoteStatuses((prev) => {
-        const next = { ...prev }
-        if (!status) {
-          delete next[notePath]
-          return next
-        }
-        next[notePath] = status as (typeof NOTE_STATUS_VALUES)[number]
-        return next
-      })
+      const nextStatus = status ? (status as (typeof NOTE_STATUS_VALUES)[number]) : ''
+      void setNoteStatus({ notePath, status: nextStatus as NoteStatus | '' })
     },
-    [selectedNote?.path, setNoteStatuses]
+    [selectedNote?.path, setNoteStatus]
   )
 
   const handleTagChange = useCallback(
@@ -100,17 +101,9 @@ export function useNoteMetadata({ selectedNote, viewRef }: UseNoteMetadataParams
       const notePath = selectedNote?.path
       if (!notePath) return
 
-      setNoteTags((prev) => {
-        const next = { ...prev }
-        if (!tag) {
-          delete next[notePath]
-          return next
-        }
-        next[notePath] = tag
-        return next
-      })
+      void setNoteTag({ notePath, tag })
     },
-    [selectedNote?.path, setNoteTags]
+    [selectedNote?.path, setNoteTag]
   )
 
   return {

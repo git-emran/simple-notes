@@ -1,6 +1,6 @@
-export const NOTE_STATUS_VALUES = ['active', 'on hold', 'completed', 'dropped'] as const
+import { NOTE_STATUS_VALUES, type NoteStatus } from '@writr/core/domain'
 
-export type NoteStatus = (typeof NOTE_STATUS_VALUES)[number]
+export { NOTE_STATUS_VALUES, type NoteStatus }
 
 export const NOTE_STATUS_META: Record<
   NoteStatus,

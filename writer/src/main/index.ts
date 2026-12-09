@@ -45,6 +45,19 @@ import {
   streamWithAiMain
 } from '@/lib'
 import {
+  disposeCoreContext,
+  getCoreContext,
+  getKanbanStateMain,
+  getVaultMetadataMain,
+  importLegacyKanbanMain,
+  importLegacyMetadataMain,
+  initCoreContext,
+  saveKanbanStateMain,
+  setNoteStatusMain,
+  setNoteTagMain,
+  toggleNotePinMain
+} from '@/lib/coreBridge'
+import {
   closeTerminalSession,
   createTerminalSession,
   disposeTerminalSessionsForSender,
@@ -82,7 +95,14 @@ import {
   GenerateWithAi,
   CreateTerminalSession,
   GetTerminalSnapshot,
-  CloseTerminalSession
+  CloseTerminalSession,
+  SaveKanbanState,
+  ImportLegacyKanbanState,
+  SetNoteStatus,
+  SetNoteTag,
+  ToggleNotePin,
+  ImportLegacyMetadata,
+  SearchVaultNotes
 } from '@shared/types'
 
 protocol.registerSchemesAsPrivileged([
@@ -419,9 +439,10 @@ const configureApplicationMenu = () => {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   electronApp.setAppUserModelId('com.electron')
   configureApplicationMenu()
+  await initCoreContext()
 
   app.on('browser-window-created', (_, window) => {
     optimizer.watchWindowShortcuts(window)
@@ -467,6 +488,28 @@ app.whenReady().then(() => {
   })
   ipcMain.handle('setVaultDirectory', (_, ...args: Parameters<SetVaultDirectory>) => setVaultDirectory(...args))
   ipcMain.handle('resetVaultDirectory', (_, ...args: Parameters<ResetVaultDirectory>) => resetVaultDirectory(...args))
+  ipcMain.handle('kanban:get', () => getKanbanStateMain())
+  ipcMain.handle('kanban:save', (_, ...args: Parameters<SaveKanbanState>) => saveKanbanStateMain(...args))
+  ipcMain.handle('kanban:import-legacy', (_, ...args: Parameters<ImportLegacyKanbanState>) =>
+    importLegacyKanbanMain(...args)
+  )
+  ipcMain.handle('metadata:get', () => getVaultMetadataMain())
+  ipcMain.handle('metadata:set-status', (_, ...args: Parameters<SetNoteStatus>) =>
+    setNoteStatusMain(...args)
+  )
+  ipcMain.handle('metadata:set-tag', (_, ...args: Parameters<SetNoteTag>) =>
+    setNoteTagMain(...args)
+  )
+  ipcMain.handle('metadata:toggle-pin', (_, ...args: Parameters<ToggleNotePin>) =>
+    toggleNotePinMain(...args)
+  )
+  ipcMain.handle('metadata:import-legacy', (_, ...args: Parameters<ImportLegacyMetadata>) =>
+    importLegacyMetadataMain(...args)
+  )
+  ipcMain.handle('vault:search', async (_, ...args: Parameters<SearchVaultNotes>) => {
+    const ctx = await getCoreContext()
+    return ctx.searchService.searchNotes(...args)
+  })
   ipcMain.handle('theme:set-source', (_, source: 'system' | 'light' | 'dark') => {
 
     nativeTheme.themeSource = source
@@ -682,6 +725,11 @@ app.whenReady().then(() => {
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {
+    disposeCoreContext()
     app.quit()
   }
+})
+
+app.on('will-quit', () => {
+  disposeCoreContext()
 })
