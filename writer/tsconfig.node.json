@@ -4,7 +4,8 @@
     "electron.vite.config.*",
     "src/main/**/*",
     "src/preload/**/*",
-    "src/shared/**/*"
+    "src/shared/**/*",
+    "packages/core/src/**/*"
   ],
   "compilerOptions": {
     "composite": true,
@@ -19,6 +20,12 @@
       ],
       "@shared/*": [
         "src/shared/*"
+      ],
+      "@writr/core": [
+        "packages/core/src/index.ts"
+      ],
+      "@writr/core/domain": [
+        "packages/core/src/domain.ts"
       ]
     }
   }

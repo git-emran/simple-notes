@@ -1,7 +1,19 @@
 import { NoteContent, FileNode } from '@shared/models'
+import type { VaultExternalChangeEvent } from '@shared/types'
+import {
+  getFirstLine,
+  getTodoStats,
+  isSameOrChildPath,
+  normalizeKanbanState,
+  normalizeSlashPath as normalizePath,
+  remapPathPrefix,
+  toLocalDateFileName,
+  type KanbanState
+} from '@writr/core/domain'
 import { atom, type Getter, type Setter } from 'jotai'
 import { atomWithStorage, unwrap, atomFamily } from 'jotai/utils'
 import { NoteStatus } from '@renderer/constants/noteStatus'
+import { kanbanStateAtom } from './kanbanStore'
 export * from './settingsStore'
 export * from './updaterStore'
 export * from './kanbanStore'
@@ -100,6 +112,8 @@ export const reloadVaultAtom = atom(null, async (_get, set) => {
   set(activeTabIdAtom, emptyTab.id)
   set(navigationHistoryAtom, [null])
   set(navigationIndexAtom, 0)
+
+  await Promise.all([set(syncMetadataFromCoreAtom), set(syncKanbanFromCoreAtom)])
 })
 
 export const selectVaultDirectoryAtom = atom(null, async (_get, set) => {
@@ -616,31 +630,6 @@ const createFileNodeFromPath = (filePath: string): FileNode => {
   }
 }
 
-const getTodoStats = (content: string) => {
-  const todoMatches = content.match(/^\s*[-*]\s+\[( |x|X)\]\s+/gm) ?? []
-  const completedMatches = content.match(/^\s*[-*]\s+\[(x|X)\]\s+/gm) ?? []
-  return {
-    todoTotal: todoMatches.length,
-    todoCompleted: completedMatches.length
-  }
-}
-
-const getFirstLine = (content: string): string | undefined => {
-  const lines = content.split('\n')
-  let inFrontmatter = false
-  for (const line of lines) {
-    const trimmed = line.trim()
-    if (trimmed === '---') {
-      inFrontmatter = !inFrontmatter
-      continue
-    }
-    if (inFrontmatter) continue
-    if (!trimmed) continue
-    return trimmed.replace(/^#{1,6}\s+/, '')
-  }
-  return undefined
-}
-
 const updateFileNodeInTree = (
   nodes: FileNode[],
   targetPath: string,
@@ -742,28 +731,6 @@ export const fileTreeUiByRootAtom = atomWithStorage<Record<string, FileTreeUiSta
   'writr-filetree-ui-by-root',
   {}
 )
-
-const normalizePath = (path: string) => path.replace(/\\/g, '/')
-
-const isSameOrChildPath = (path: string, parent: string) => {
-  const pathN = normalizePath(path)
-  const parentN = normalizePath(parent)
-  return pathN === parentN || pathN.startsWith(`${parentN}/`)
-}
-
-const remapPathPrefix = (path: string, src: string, dest: string) => {
-  const pathN = normalizePath(path)
-  const srcN = normalizePath(src)
-  const destN = normalizePath(dest)
-
-  if (pathN === srcN) return dest
-  if (!pathN.startsWith(`${srcN}/`)) return null
-
-  const remainder = pathN.slice(srcN.length) // includes leading "/..."
-  const destSep = dest.includes('\\') ? '\\' : '/'
-  const nextN = `${destN}${remainder}`
-  return destSep === '/' ? nextN : nextN.replace(/\//g, destSep)
-}
 
 const buildNormalizedPathLookup = (nodes: FileNode[]) => {
   const lookup = new Map<string, string>()
@@ -1344,41 +1311,6 @@ export const movePathAtom = atom(
   }
 )
 
-const toLocalDateFileName = () => {
-  const now = new Date()
-  const year = now.getFullYear()
-  const monthIndex = now.getMonth()
-  const day = now.getDate()
-
-  const monthNames = [
-    'January',
-    'February',
-    'March',
-    'April',
-    'May',
-    'June',
-    'July',
-    'August',
-    'September',
-    'October',
-    'November',
-    'December'
-  ] as const
-
-  const toOrdinalSuffix = (n: number) => {
-    const mod100 = n % 100
-    if (mod100 >= 11 && mod100 <= 13) return 'th'
-    const mod10 = n % 10
-    if (mod10 === 1) return 'st'
-    if (mod10 === 2) return 'nd'
-    if (mod10 === 3) return 'rd'
-    return 'th'
-  }
-
-  const monthName = monthNames[monthIndex] ?? String(monthIndex + 1)
-  return `${day}${toOrdinalSuffix(day)} ${monthName}-${year}.md`
-}
-
 export const createDailyNoteAtom = atom(null, async (get, set) => {
   const fileName = toLocalDateFileName()
   const tree = get(fileTreeAtom) ?? (await loadFileTree())
@@ -1431,3 +1363,163 @@ export const createDailyNoteAtom = atom(null, async (get, set) => {
 })
 export const renamingPathAtom = atom<string | null>(null)
 export const isCommandPaletteOpenAtom = atom<boolean>(false)
+
+/* ── Shared Core Synchronization Atoms (Kanban, Metadata, External Watchers) ─ */
+
+let hasAttemptedKanbanMigration = false
+export const syncKanbanFromCoreAtom = atom(null, async (get, set) => {
+  if (!window.context?.getKanbanState) return
+  try {
+    if (!hasAttemptedKanbanMigration && window.context.importLegacyKanbanState) {
+      hasAttemptedKanbanMigration = true
+      const localKanban = get(kanbanStateAtom)
+      const res = await window.context.importLegacyKanbanState(localKanban)
+      set(kanbanStateAtom, normalizeKanbanState(res.state))
+      return
+    }
+    const state = await window.context.getKanbanState()
+    set(kanbanStateAtom, normalizeKanbanState(state))
+  } catch {
+    // Preserve local state if IPC isn't available yet
+  }
+})
+
+export const saveKanbanToCoreAtom = atom(
+  null,
+  (get, set, updater: KanbanState | ((prev: KanbanState) => KanbanState)) => {
+    const prev = normalizeKanbanState(get(kanbanStateAtom))
+    const next = normalizeKanbanState(typeof updater === 'function' ? updater(prev) : updater)
+    set(kanbanStateAtom, next)
+    if (window.context?.saveKanbanState) {
+      void window.context.saveKanbanState(next).catch(() => {})
+    }
+  }
+)
+
+let hasAttemptedMetadataMigration = false
+export const syncMetadataFromCoreAtom = atom(null, async (get, set) => {
+  if (!window.context?.getVaultMetadata) return
+  try {
+    if (!hasAttemptedMetadataMigration && window.context.importLegacyMetadata) {
+      hasAttemptedMetadataMigration = true
+      const legacyStatuses = get(noteStatusByPathAtom)
+      const legacyTags = get(noteTagByPathAtom)
+      const legacyPinned = get(pinnedNotePathsAtom)
+      const res = await window.context.importLegacyMetadata({
+        statuses: legacyStatuses,
+        tags: legacyTags,
+        pinned: legacyPinned
+      })
+      set(noteStatusByPathAtom, res.snapshot.statuses)
+      set(noteTagByPathAtom, res.snapshot.tags)
+      set(pinnedNotePathsAtom, res.snapshot.pinned)
+      return
+    }
+    const snapshot = await window.context.getVaultMetadata()
+    set(noteStatusByPathAtom, snapshot.statuses)
+    set(noteTagByPathAtom, snapshot.tags)
+    set(pinnedNotePathsAtom, snapshot.pinned)
+  } catch {
+    // Ignore sync errors
+  }
+})
+
+export const setNoteStatusAtom = atom(
+  null,
+  async (_get, set, payload: { notePath: string; status: NoteStatus | '' }) => {
+    const { notePath, status } = payload
+    if (!notePath) return
+    set(noteStatusByPathAtom, (prev) => {
+      const next = { ...prev }
+      if (!status) delete next[notePath]
+      else next[notePath] = status
+      return next
+    })
+    if (window.context?.setNoteStatus) {
+      try {
+        const snapshot = await window.context.setNoteStatus(notePath, status)
+        set(noteStatusByPathAtom, snapshot.statuses)
+      } catch {
+        // Keep optimistic state on transient error
+      }
+    }
+  }
+)
+
+export const setNoteTagAtom = atom(
+  null,
+  async (_get, set, payload: { notePath: string; tag: string }) => {
+    const { notePath, tag } = payload
+    if (!notePath) return
+    set(noteTagByPathAtom, (prev) => {
+      const next = { ...prev }
+      if (!tag) delete next[notePath]
+      else next[notePath] = tag
+      return next
+    })
+    if (window.context?.setNoteTag) {
+      try {
+        const snapshot = await window.context.setNoteTag(notePath, tag)
+        set(noteTagByPathAtom, snapshot.tags)
+      } catch {
+        // Keep optimistic state on transient error
+      }
+    }
+  }
+)
+
+export const handleExternalVaultChangeAtom = atom(
+  null,
+  async (get, set, event: VaultExternalChangeEvent) => {
+    if (!window.context) return
+
+    if (event.kind === 'board') {
+      await set(syncKanbanFromCoreAtom)
+      return
+    }
+
+    if (event.kind === 'metadata') {
+      await set(syncMetadataFromCoreAtom)
+      return
+    }
+
+    const updatedTree = await loadFileTree()
+    set(fileTreeAtom, updatedTree)
+
+    const targetPath = event.path
+    if (!targetPath) return
+
+    const saveState = get(editorSaveStateByPathAtom)[targetPath]
+    if (saveState?.hasUnsavedChanges) {
+      // Do not clobber active unsaved edits in the editor
+      return
+    }
+
+    const cache = get(noteContentCacheAtom)
+    const openTabs = get(tabsAtom)
+    const isAffected = cache.has(targetPath) || openTabs.some((t) => t.path === targetPath)
+
+    if (isAffected) {
+      try {
+        const latestContent = await window.context.readFileNew(targetPath)
+        set(noteContentCacheAtom, (prev) => {
+          const next = new Map(prev)
+          if (latestContent === undefined) {
+            next.delete(targetPath)
+          } else {
+            next.set(targetPath, latestContent)
+          }
+          return next
+        })
+      } catch {
+        set(noteContentCacheAtom, (prev) => {
+          const next = new Map(prev)
+          next.delete(targetPath)
+          return next
+        })
+      }
+    }
+
+    void set(reindexTodoStatsAtom)
+  }
+)

@@ -15,7 +15,6 @@ import {
   setTerminalSessionIdAtom,
   themeModeAtom,
   isDarkModeAtom,
-  type EditorTab,
   type EditorFontOption,
 } from '@renderer/store'
 import { Tooltip } from '@renderer/components/Tooltip'

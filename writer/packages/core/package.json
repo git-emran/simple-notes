@@ -1,0 +1,28 @@
+{
+  "name": "@writr/core",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Shared domain logic, services, and persistence repositories for Writer desktop, CLI, and TUI",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./dist/index.js"
+    },
+    "./domain": {
+      "types": "./src/domain.ts",
+      "default": "./dist/domain.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsc -p tsconfig.test.json && node --test dist-test/test/*.test.js",
+    "clean": "node -e \"const fs=require('fs');fs.rmSync('dist',{recursive:true,force:true});fs.rmSync('dist-test',{recursive:true,force:true})\""
+  },
+  "devDependencies": {
+    "@types/node": "^18.17.5",
+    "typescript": "^5.1.6"
+  }
+}

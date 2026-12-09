@@ -29,7 +29,15 @@ import {
   GetTerminalSnapshot,
   CloseTerminalSession,
   TerminalDataEvent,
-  TerminalExitEvent
+  TerminalExitEvent,
+  SaveKanbanState,
+  ImportLegacyKanbanState,
+  SetNoteStatus,
+  SetNoteTag,
+  ToggleNotePin,
+  ImportLegacyMetadata,
+  SearchVaultNotes,
+  VaultExternalChangeEvent
 } from '@shared/types'
 import type { IpcRendererEvent } from 'electron'
 import { contextBridge, ipcRenderer } from 'electron'
@@ -170,6 +178,27 @@ contextBridge.exposeInMainWorld('context', {
     ) => callback(data)
     ipcRenderer.on('theme:system-updated', listener)
     return () => ipcRenderer.removeListener('theme:system-updated', listener)
+  },
+  getKanbanState: () => ipcRenderer.invoke('kanban:get'),
+  saveKanbanState: (...args: Parameters<SaveKanbanState>) =>
+    ipcRenderer.invoke('kanban:save', ...args),
+  importLegacyKanbanState: (...args: Parameters<ImportLegacyKanbanState>) =>
+    ipcRenderer.invoke('kanban:import-legacy', ...args),
+  getVaultMetadata: () => ipcRenderer.invoke('metadata:get'),
+  setNoteStatus: (...args: Parameters<SetNoteStatus>) =>
+    ipcRenderer.invoke('metadata:set-status', ...args),
+  setNoteTag: (...args: Parameters<SetNoteTag>) => ipcRenderer.invoke('metadata:set-tag', ...args),
+  toggleNotePin: (...args: Parameters<ToggleNotePin>) =>
+    ipcRenderer.invoke('metadata:toggle-pin', ...args),
+  importLegacyMetadata: (...args: Parameters<ImportLegacyMetadata>) =>
+    ipcRenderer.invoke('metadata:import-legacy', ...args),
+  searchVaultNotes: (...args: Parameters<SearchVaultNotes>) =>
+    ipcRenderer.invoke('vault:search', ...args),
+  onVaultChanged: (callback: (payload: VaultExternalChangeEvent) => void) => {
+    const listener = (_event: IpcRendererEvent, payload: VaultExternalChangeEvent) =>
+      callback(payload)
+    ipcRenderer.on('vault:changed', listener)
+    return () => ipcRenderer.removeListener('vault:changed', listener)
   }
 })
 

@@ -4,7 +4,6 @@ import {
   foldKeymap,
   LanguageDescription,
   LanguageSupport,
-  syntaxHighlighting,
   syntaxTree
 } from '@codemirror/language'
 import { lintGutter } from '@codemirror/lint'
@@ -26,10 +25,7 @@ import { createClipboardExperience } from '../clipboardExperience'
 import { codeBlockEnhancements } from '../codeBlockEnhancements'
 import * as commands from '../editorCommands'
 import {
-  getEditorTheme,
-  gutterTheme,
-  markdownHighlightStyle,
-  markdownHighlightStyleDark
+  gutterTheme
 } from '../editorTheme'
 import {
   getResolvedEditorTheme,
@@ -816,6 +812,7 @@ export function useEditorLifecycle({
     // If the incoming content matches what we last persisted, this is just our
     // own save round-tripping through the atom — nothing to sync.
     if (incomingContent === lastPersistedContentRef.current) return
+    if (hasUnsavedChanges) return
 
     const editorContent = view.state.doc.toString()
     if (editorContent !== incomingContent) {

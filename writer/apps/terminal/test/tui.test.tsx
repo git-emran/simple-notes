@@ -1,0 +1,155 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { PassThrough } from 'node:stream'
+import type { ReadStream as TtyReadStream, WriteStream as TtyWriteStream } from 'node:tty'
+import test from 'node:test'
+import React from 'react'
+import { render } from 'ink'
+import { createWritrContext } from '@writr/core'
+import { WritrTuiApp } from '../src/tui/app.js'
+import { runExternalEditorOnFile } from '../src/tui/editor.js'
+import { createKeybindingMap } from '../src/tui/keybindings.js'
+
+const makeTempDir = () => fs.mkdtemp(path.join(os.tmpdir(), 'writr-tui-test-'))
+
+function createMockStreams(columns = 100, rows = 28) {
+  const frames: string[] = []
+  const outStream = new PassThrough()
+  const stdout = Object.assign(outStream, {
+    columns,
+    rows,
+    isTTY: false,
+    write: (chunk: string | Uint8Array) => {
+      frames.push(chunk.toString())
+      return true
+    }
+  }) as unknown as TtyWriteStream
+
+  const inStream = new PassThrough()
+  const stdin = Object.assign(inStream, {
+    isTTY: true,
+    setRawMode: () => {},
+    ref: () => inStream,
+    unref: () => inStream
+  }) as unknown as TtyReadStream
+
+  return {
+    stdout,
+    stdin,
+    sendKey: (key: string) => {
+      inStream.push(key)
+    },
+    output: () => frames.join('')
+  }
+}
+
+const tick = (ms = 60) => new Promise((r) => setTimeout(r, ms))
+
+test('WritrTuiApp renders Notes without pane borders, supports r-to-read, Command Palette without shift, switches views, and quits', async () => {
+  const tmpRoot = await makeTempDir()
+  const configDir = path.join(tmpRoot, 'config')
+  const vaultDir = path.join(tmpRoot, 'vault')
+
+  const ctx = await createWritrContext({ configDir, defaultRootDir: vaultDir })
+  await ctx.notesService.createNote({
+    name: 'Hello TUI',
+    content:
+      '# Hello TUI\nTerminal Markdown content with a very long line that should wrap cleanly inside the reader pane without breaking any separator border characters.'
+  })
+  await ctx.boardsService.createTask({
+    text: 'Ship TUI tests',
+    priority: 'high'
+  })
+
+  const streams = createMockStreams(100, 28)
+  const bindings = createKeybindingMap()
+
+  const instance = render(React.createElement(WritrTuiApp, { ctx, initialBindings: bindings }), {
+    stdout: streams.stdout,
+    stdin: streams.stdin,
+    exitOnCtrlC: false
+  })
+
+  try {
+    await tick(80)
+    const initialOut = streams.output()
+    assert.match(initialOut, /Hello TUI\.md/)
+    assert.match(initialOut, /Terminal Markdown content/)
+    assert.match(initialOut, /Notes \(1\)/)
+
+    // Press 'r' to enter full-pane Reading Mode (sidebar hides)
+    streams.sendKey('r')
+    await tick(60)
+    assert.match(streams.output(), /Esc\/r:back/)
+
+    // Press 'r' again to return to split browser
+    streams.sendKey('r')
+    await tick(60)
+    assert.match(streams.output(), /r:read/)
+
+    // Open Command Palette (':') and filter to zero matches without crashing or shifting
+    streams.sendKey(':')
+    await tick(60)
+    assert.match(streams.output(), /Command Palette/)
+    streams.sendKey('zzzznonexistent')
+    await tick(60)
+    assert.match(streams.output(), /No matching commands/)
+    streams.sendKey('\x1b')
+    await tick(60)
+
+    // Switch to Kanban view (key '2')
+    streams.sendKey('2')
+    await tick(60)
+    assert.match(streams.output(), /Ship TUI tests/)
+
+    // Open Help overlay (key '?')
+    streams.sendKey('?')
+    await tick(60)
+    assert.match(streams.output(), /Keyboard Shortcuts/)
+    assert.match(streams.output(), /Read selected note/)
+    streams.sendKey('?')
+    await tick(60)
+
+    // Quit cleanly with 'q'
+    streams.sendKey('q')
+    await Promise.race([
+      instance.waitUntilExit(),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('TUI did not exit on q')), 2000))
+    ])
+  } finally {
+    instance.unmount()
+    ctx.close()
+    await fs.rm(tmpRoot, { recursive: true, force: true })
+  }
+})
+
+test('runExternalEditorOnFile executes configured editor script and reads saved changes reliably', async () => {
+  const tmpRoot = await makeTempDir()
+  const notePath = path.join(tmpRoot, 'edit-me.md')
+  const scriptPath = path.join(tmpRoot, 'mock-editor.mjs')
+
+  try {
+    await fs.writeFile(notePath, 'Original body\n', 'utf8')
+    await fs.writeFile(
+      scriptPath,
+      [
+        "import fs from 'node:fs';",
+        'const file = process.argv[2];',
+        "fs.appendFileSync(file, 'Edited in external $EDITOR\\n', 'utf8');"
+      ].join('\n'),
+      'utf8'
+    )
+
+    const result = await runExternalEditorOnFile(notePath, {
+      editorCmd: `${process.execPath} "${scriptPath}"`
+    })
+    assert.equal(result.exitCode, 0)
+    assert.equal(result.saved, true)
+    assert.equal(result.unchanged, false)
+    assert.match(result.content, /Edited in external \$EDITOR/)
+  } finally {
+    await fs.rm(tmpRoot, { recursive: true, force: true })
+  }
+})

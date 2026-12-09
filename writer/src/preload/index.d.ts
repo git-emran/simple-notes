@@ -33,7 +33,17 @@ import {
   TerminalExitEvent,
   SetThemeSource,
   GetSystemThemeInfo,
-  SystemThemeInfo
+  SystemThemeInfo,
+  GetKanbanState,
+  SaveKanbanState,
+  ImportLegacyKanbanState,
+  GetVaultMetadata,
+  SetNoteStatus,
+  SetNoteTag,
+  ToggleNotePin,
+  ImportLegacyMetadata,
+  SearchVaultNotes,
+  VaultExternalChangeEvent
 } from '@shared/types'
 
 declare global {
@@ -97,6 +107,16 @@ declare global {
       setThemeSource: SetThemeSource
       getSystemThemeInfo: GetSystemThemeInfo
       onSystemThemeUpdated: (callback: (data: SystemThemeInfo) => void) => () => void
+      getKanbanState: GetKanbanState
+      saveKanbanState: SaveKanbanState
+      importLegacyKanbanState: ImportLegacyKanbanState
+      getVaultMetadata: GetVaultMetadata
+      setNoteStatus: SetNoteStatus
+      setNoteTag: SetNoteTag
+      toggleNotePin: ToggleNotePin
+      importLegacyMetadata: ImportLegacyMetadata
+      searchVaultNotes: SearchVaultNotes
+      onVaultChanged: (callback: (payload: VaultExternalChangeEvent) => void) => () => void
     }
   }
 }

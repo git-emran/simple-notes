@@ -37,7 +37,9 @@ if (buildMain) {
     resolve: {
       alias: {
         '@/lib': resolve('src/main/lib'),
-        '@shared': resolve('src/shared')
+        '@shared': resolve('src/shared'),
+        '@writr/core/domain': resolve('packages/core/src/domain.ts'),
+        '@writr/core': resolve('packages/core/src/index.ts')
       }
     }
   }
@@ -45,7 +47,13 @@ if (buildMain) {
 
 if (buildPreload) {
   config.preload = {
-    plugins: [externalizeDepsPlugin()]
+    plugins: [externalizeDepsPlugin()],
+    resolve: {
+      alias: {
+        '@shared': resolve('src/shared'),
+        '@writr/core/domain': resolve('packages/core/src/domain.ts')
+      }
+    }
   }
 }
 
@@ -56,6 +64,7 @@ if (buildRenderer) {
       alias: {
         '@renderer': resolve('src/renderer/src'),
         '@shared': resolve('src/shared'),
+        '@writr/core/domain': resolve('packages/core/src/domain.ts'),
         '@/hooks': resolve('src/renderer/src/hooks'),
         '@/assets': resolve('src/renderer/src/assets'),
         '@/store': resolve('src/renderer/src/store'),
