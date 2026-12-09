@@ -41,11 +41,29 @@ function createMockStreams(columns = 100, rows = 28) {
     sendKey: (key: string) => {
       inStream.push(key)
     },
-    output: () => frames.join('')
+    output: () => frames.join(''),
+    mark: () => frames.length,
+    outputSince: (index: number) => frames.slice(index).join('')
   }
 }
 
 const tick = (ms = 60) => new Promise((r) => setTimeout(r, ms))
+
+async function waitForOutput(
+  getOutput: () => string,
+  pattern: RegExp,
+  timeoutMs = 1500
+): Promise<string> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    const out = getOutput()
+    if (pattern.test(out)) return out
+    await tick(15)
+  }
+  const finalOut = getOutput()
+  assert.match(finalOut, pattern)
+  return finalOut
+}
 
 test('WritrTuiApp renders Notes without pane borders, supports r-to-read, Command Palette without shift, switches views, and quits', async () => {
   const tmpRoot = await makeTempDir()
@@ -69,48 +87,47 @@ test('WritrTuiApp renders Notes without pane borders, supports r-to-read, Comman
   const instance = render(React.createElement(WritrTuiApp, { ctx, initialBindings: bindings }), {
     stdout: streams.stdout,
     stdin: streams.stdin,
+    debug: true,
     exitOnCtrlC: false
   })
 
   try {
-    await tick(80)
-    const initialOut = streams.output()
-    assert.match(initialOut, /Hello TUI\.md/)
-    assert.match(initialOut, /Terminal Markdown content/)
+    await waitForOutput(streams.output, /Hello TUI\.md/)
+    const initialOut = await waitForOutput(streams.output, /Terminal Markdown content/)
     assert.match(initialOut, /Notes \(1\)/)
 
     // Press 'r' to enter full-pane Reading Mode (sidebar hides)
+    let mark = streams.mark()
     streams.sendKey('r')
-    await tick(60)
-    assert.match(streams.output(), /Esc\/r:back/)
+    await waitForOutput(() => streams.outputSince(mark), /Esc\/r:back/)
 
     // Press 'r' again to return to split browser
+    mark = streams.mark()
     streams.sendKey('r')
-    await tick(60)
-    assert.match(streams.output(), /r:read/)
+    await waitForOutput(() => streams.outputSince(mark), /r:read/)
 
     // Open Command Palette (':') and filter to zero matches without crashing or shifting
+    mark = streams.mark()
     streams.sendKey(':')
-    await tick(60)
-    assert.match(streams.output(), /Command Palette/)
+    await waitForOutput(() => streams.outputSince(mark), /Command Palette/)
+    mark = streams.mark()
     streams.sendKey('zzzznonexistent')
-    await tick(60)
-    assert.match(streams.output(), /No matching commands/)
+    await waitForOutput(() => streams.outputSince(mark), /No matching commands/)
     streams.sendKey('\x1b')
-    await tick(60)
+    await tick(40)
 
     // Switch to Kanban view (key '2')
+    mark = streams.mark()
     streams.sendKey('2')
-    await tick(60)
-    assert.match(streams.output(), /Ship TUI tests/)
+    await waitForOutput(() => streams.outputSince(mark), /Ship TUI tests/)
 
     // Open Help overlay (key '?')
+    mark = streams.mark()
     streams.sendKey('?')
-    await tick(60)
-    assert.match(streams.output(), /Keyboard Shortcuts/)
-    assert.match(streams.output(), /Read selected note/)
+    const helpOut = await waitForOutput(() => streams.outputSince(mark), /Keyboard Shortcuts/)
+    assert.match(helpOut, /Read selected note/)
     streams.sendKey('?')
-    await tick(60)
+    await tick(40)
 
     // Quit cleanly with 'q'
     streams.sendKey('q')
