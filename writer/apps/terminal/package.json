@@ -1,6 +1,6 @@
 {
   "name": "@writr/terminal",
-  "version": "3.2.1",
+  "version": "3.3.0",
   "description": "Terminal CLI and keyboard-first TUI for Writer / Simple Notes",
   "type": "module",
   "bin": {
