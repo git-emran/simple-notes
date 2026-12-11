@@ -51,6 +51,11 @@ jobs:
           cache: 'npm'
           cache-dependency-path: writer/package-lock.json
 
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.3.13'
+
       - name: Install dependencies
         working-directory: writer
         run: npm ci
@@ -63,11 +68,29 @@ jobs:
           npm run build
           npx electron-builder --mac --${{ matrix.arch }} --publish never
 
+      - name: Build & Compile Standalone CLI/TUI (writr-darwin-${{ matrix.arch }})
+        working-directory: writer
+        run: |
+          npm run build:terminal
+          OUT_FILE=dist/writr-darwin-${{ matrix.arch }} BUN_TARGET=bun-darwin-${{ matrix.arch }} npm --prefix apps/terminal run build:standalone
+
+      - name: Verify compiled CLI/TUI binary (arm64)
+        if: matrix.arch == 'arm64'
+        working-directory: writer/apps/terminal
+        shell: bash
+        run: ./dist/writr-darwin-arm64 --version
+
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
           name: macos-${{ matrix.arch }}
           path: writer/dist/*.dmg
+
+      - name: Upload terminal artifact (writr-darwin-${{ matrix.arch }})
+        uses: actions/upload-artifact@v4
+        with:
+          name: terminal-writr-darwin-${{ matrix.arch }}
+          path: writer/apps/terminal/dist/writr-darwin-${{ matrix.arch }}
 
   build-windows:
     needs: verify
@@ -137,14 +160,6 @@ jobs:
     strategy:
       matrix:
         include:
-          - os: macos-latest
-            artifact: writr-darwin-arm64
-            target: bun-darwin-arm64
-            verify_bin: true
-          - os: macos-latest
-            artifact: writr-darwin-x64
-            target: bun-darwin-x64
-            verify_bin: false
           - os: ubuntu-latest
             artifact: writr-linux-x64
             target: bun-linux-x64
@@ -168,6 +183,8 @@ jobs:
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.3.13'
 
       - name: Install dependencies
         working-directory: writer
