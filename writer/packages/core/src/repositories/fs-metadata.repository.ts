@@ -5,8 +5,8 @@ import {
   normalizeVaultMetadataState,
   VaultMetadataState
 } from '../domain/metadata'
-import { MetadataRepository } from './contracts'
-import { pathExists, readJsonSafe, writeJsonAtomic } from './fs-utils'
+import { MetadataRepository, SaveOptions } from './contracts'
+import { getFileStamp, pathExists, readJsonSafe, writeJsonAtomic } from './fs-utils'
 
 export interface FsMetadataRepositoryOptions {
   onWrite?: (targetPath: string) => void
@@ -32,11 +32,19 @@ export class FsMetadataRepository implements MetadataRepository {
     return normalizeVaultMetadataState(raw)
   }
 
-  async save(vaultRoot: string, state: VaultMetadataState): Promise<VaultMetadataState> {
+  async getStamp(vaultRoot: string): Promise<number> {
+    return getFileStamp(this.getFilePath(vaultRoot))
+  }
+
+  async save(
+    vaultRoot: string,
+    state: VaultMetadataState,
+    options?: SaveOptions
+  ): Promise<VaultMetadataState> {
     const filePath = this.getFilePath(vaultRoot)
     const normalized = normalizeVaultMetadataState(state)
     this.options.onWrite?.(filePath)
-    await writeJsonAtomic(filePath, normalized)
+    await writeJsonAtomic(filePath, normalized, options)
     return normalized
   }
 }

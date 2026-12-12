@@ -34,3 +34,8 @@ This roadmap tracks the incremental evolution of **Writer** into a multi-interfa
 - [x] **Milestone 6 — Concurrency, Cross-App Compatibility & Distribution**
   - Added CLI integration tests, Ink TUI keyboard/editor tests, and cross-app Electron ↔ CLI/TUI compatibility tests.
   - Documented npm, Bun standalone binary, Homebrew, Linux, and Windows distribution in `docs/CLI-TUI.md` and `docs/adr/0003-distribution-and-packaging.md`.
+
+- [x] **Milestone 7 — CLI-first hardening**
+  - Commander-based CLI with the full command surface (move/copy/mkdir/pin/canvas, board columns, `ai`, `config`, `completion`), soft delete, `--yes` policy, and safe concurrent board/metadata writes.
+  - Single-file bundle with no desktop dependencies, checksum-verified installers, and native-runner smoke tests. See ADR-0004 to ADR-0006.
+  - Deferred: Kanban write-model unification in the desktop renderer, typed IPC contract table, TUI toolchain upgrade.
