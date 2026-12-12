@@ -11,9 +11,10 @@ import {
   KanbanWorkspace,
   normalizeKanbanState
 } from '../domain/board'
-import { NotFoundError, ValidationError } from '../domain/errors'
+import { ConflictError, NotFoundError, ValidationError } from '../domain/errors'
 import { WritrEventBus } from '../events/event-bus'
 import { BoardRepository } from '../repositories/contracts'
+import { retryBackoff, runExclusive } from '../concurrency'
 
 export interface TaskWithLocation {
   workspaceId: string
@@ -22,6 +23,8 @@ export interface TaskWithLocation {
   columnTitle: string
   card: KanbanCard
 }
+
+const MAX_TRANSACTION_ATTEMPTS = 8
 
 export class BoardsService {
   constructor(
@@ -39,6 +42,33 @@ export class BoardsService {
     const saved = await this.repo.save(vaultRoot, state)
     this.bus.emit('board:updated', { vaultRoot })
     return saved
+  }
+
+  /**
+   * Guarded read-modify-write. The document stamp is read before the state, and the write is rejected
+   * if another process changed the file in between; the whole operation is then retried on fresh state.
+   */
+  private async transact<T>(fn: (state: KanbanState) => { next: KanbanState; result: T }): Promise<T> {
+    const vaultRoot = this.getVaultRoot()
+    // In-process writers queue up; only genuine cross-process races reach the retry path.
+    return runExclusive(`board:${vaultRoot}`, async () => {
+      for (let attempt = 1; ; attempt++) {
+        const stamp = await this.repo.getStamp?.(vaultRoot)
+        const state = await this.repo.load(vaultRoot)
+        const { next, result } = fn(state)
+        try {
+          await this.repo.save(vaultRoot, next, stamp === undefined ? undefined : { expectedMtimeMs: stamp })
+        } catch (error) {
+          if (error instanceof ConflictError && attempt < MAX_TRANSACTION_ATTEMPTS) {
+            await retryBackoff(attempt)
+            continue
+          }
+          throw error
+        }
+        this.bus.emit('board:updated', { vaultRoot })
+        return result
+      }
+    })
   }
 
   async importLegacyState(legacyState: unknown): Promise<{ migrated: boolean; state: KanbanState }> {
@@ -64,34 +94,34 @@ export class BoardsService {
     if (!trimmed) {
       throw new ValidationError('Board name cannot be empty')
     }
-    const state = await this.getState()
-    const workspace = createKanbanWorkspace(trimmed)
-    const next: KanbanState = {
-      activeWorkspaceId: workspace.id,
-      workspaces: [...state.workspaces, workspace]
-    }
-    await this.saveState(next)
-    return workspace
+    return this.transact((state) => {
+      const workspace = createKanbanWorkspace(trimmed)
+      const next: KanbanState = {
+        activeWorkspaceId: workspace.id,
+        workspaces: [...state.workspaces, workspace]
+      }
+      return { next: next, result: workspace }
+    })
   }
 
   async switchBoard(idOrName: string): Promise<KanbanWorkspace> {
-    const state = await this.getState()
-    const board = this.findWorkspace(state, idOrName)
-    await this.saveState({ ...state, activeWorkspaceId: board.id })
-    return board
+    return this.transact((state) => {
+      const board = this.findWorkspace(state, idOrName)
+      return { next: { ...state, activeWorkspaceId: board.id }, result: board }
+    })
   }
 
   async deleteBoard(idOrName: string): Promise<boolean> {
-    const state = await this.getState()
-    if (state.workspaces.length <= 1) {
-      throw new ValidationError('Cannot delete the last remaining board')
-    }
-    const board = this.findWorkspace(state, idOrName)
-    const nextWorkspaces = state.workspaces.filter((w) => w.id !== board.id)
-    const nextActiveId =
-      state.activeWorkspaceId === board.id ? nextWorkspaces[0].id : state.activeWorkspaceId
-    await this.saveState({ activeWorkspaceId: nextActiveId, workspaces: nextWorkspaces })
-    return true
+    return this.transact((state) => {
+      if (state.workspaces.length <= 1) {
+        throw new ValidationError('Cannot delete the last remaining board')
+      }
+      const board = this.findWorkspace(state, idOrName)
+      const nextWorkspaces = state.workspaces.filter((w) => w.id !== board.id)
+      const nextActiveId =
+        state.activeWorkspaceId === board.id ? nextWorkspaces[0].id : state.activeWorkspaceId
+      return { next: { activeWorkspaceId: nextActiveId, workspaces: nextWorkspaces }, result: true }
+    })
   }
 
   async addColumn(title: string, boardIdOrName?: string): Promise<KanbanColumn> {
@@ -99,20 +129,20 @@ export class BoardsService {
     if (!trimmed) {
       throw new ValidationError('Column title cannot be empty')
     }
-    const state = await this.getState()
-    const board = boardIdOrName
-      ? this.findWorkspace(state, boardIdOrName)
-      : this.getActiveWorkspace(state)
-    const column = createKanbanColumn(trimmed)
+    return this.transact((state) => {
+      const board = boardIdOrName
+        ? this.findWorkspace(state, boardIdOrName)
+        : this.getActiveWorkspace(state)
+      const column = createKanbanColumn(trimmed)
 
-    const next: KanbanState = {
-      ...state,
-      workspaces: state.workspaces.map((w) =>
-        w.id === board.id ? { ...w, columns: [...w.columns, column] } : w
-      )
-    }
-    await this.saveState(next)
-    return column
+      const next: KanbanState = {
+        ...state,
+        workspaces: state.workspaces.map((w) =>
+          w.id === board.id ? { ...w, columns: [...w.columns, column] } : w
+        )
+      }
+      return { next: next, result: column }
+    })
   }
 
   async renameColumn(
@@ -124,42 +154,42 @@ export class BoardsService {
     if (!trimmed) {
       throw new ValidationError('Column title cannot be empty')
     }
-    const state = await this.getState()
-    const board = boardIdOrName
-      ? this.findWorkspace(state, boardIdOrName)
-      : this.getActiveWorkspace(state)
-    const col = this.findColumn(board, columnIdOrTitle)
+    return this.transact((state) => {
+      const board = boardIdOrName
+        ? this.findWorkspace(state, boardIdOrName)
+        : this.getActiveWorkspace(state)
+      const col = this.findColumn(board, columnIdOrTitle)
 
-    const updatedCol = { ...col, title: trimmed }
-    const next: KanbanState = {
-      ...state,
-      workspaces: state.workspaces.map((w) =>
-        w.id === board.id
-          ? { ...w, columns: w.columns.map((c) => (c.id === col.id ? updatedCol : c)) }
-          : w
-      )
-    }
-    await this.saveState(next)
-    return updatedCol
+      const updatedCol = { ...col, title: trimmed }
+      const next: KanbanState = {
+        ...state,
+        workspaces: state.workspaces.map((w) =>
+          w.id === board.id
+            ? { ...w, columns: w.columns.map((c) => (c.id === col.id ? updatedCol : c)) }
+            : w
+        )
+      }
+      return { next: next, result: updatedCol }
+    })
   }
 
   async deleteColumn(columnIdOrTitle: string, boardIdOrName?: string): Promise<boolean> {
-    const state = await this.getState()
-    const board = boardIdOrName
-      ? this.findWorkspace(state, boardIdOrName)
-      : this.getActiveWorkspace(state)
-    const col = this.findColumn(board, columnIdOrTitle)
+    return this.transact((state) => {
+      const board = boardIdOrName
+        ? this.findWorkspace(state, boardIdOrName)
+        : this.getActiveWorkspace(state)
+      const col = this.findColumn(board, columnIdOrTitle)
 
-    const next: KanbanState = {
-      ...state,
-      workspaces: state.workspaces.map((w) =>
-        w.id === board.id
-          ? { ...w, columns: w.columns.filter((c) => c.id !== col.id) }
-          : w
-      )
-    }
-    await this.saveState(next)
-    return true
+      const next: KanbanState = {
+        ...state,
+        workspaces: state.workspaces.map((w) =>
+          w.id === board.id
+            ? { ...w, columns: w.columns.filter((c) => c.id !== col.id) }
+            : w
+        )
+      }
+      return { next: next, result: true }
+    })
   }
 
   async listTasks(options?: {
@@ -222,46 +252,46 @@ export class BoardsService {
       throw new ValidationError(`Invalid priority: ${String(input.priority)}`)
     }
 
-    const state = await this.getState()
-    const board = input.boardIdOrName
-      ? this.findWorkspace(state, input.boardIdOrName)
-      : this.getActiveWorkspace(state)
-    const column = input.columnIdOrTitle
-      ? this.findColumn(board, input.columnIdOrTitle)
-      : board.columns[0]
+    return this.transact((state) => {
+      const board = input.boardIdOrName
+        ? this.findWorkspace(state, input.boardIdOrName)
+        : this.getActiveWorkspace(state)
+      const column = input.columnIdOrTitle
+        ? this.findColumn(board, input.columnIdOrTitle)
+        : board.columns[0]
 
-    if (!column) {
-      throw new ValidationError(`Board "${board.name}" has no columns`)
-    }
+      if (!column) {
+        throw new ValidationError(`Board "${board.name}" has no columns`)
+      }
 
-    const card = createKanbanCard(text, {
-      description: input.description?.trim() ?? '',
-      priority: input.priority ?? 'low',
-      todos: input.todos ?? []
+      const card = createKanbanCard(text, {
+        description: input.description?.trim() ?? '',
+        priority: input.priority ?? 'low',
+        todos: input.todos ?? []
+      })
+
+      const next: KanbanState = {
+        ...state,
+        workspaces: state.workspaces.map((w) =>
+          w.id === board.id
+            ? {
+                ...w,
+                columns: w.columns.map((c) =>
+                  c.id === column.id ? { ...c, cards: [...c.cards, card] } : c
+                )
+              }
+            : w
+        )
+      }
+
+      return { next: next, result: {
+        workspaceId: board.id,
+        workspaceName: board.name,
+        columnId: column.id,
+        columnTitle: column.title,
+        card
+      } }
     })
-
-    const next: KanbanState = {
-      ...state,
-      workspaces: state.workspaces.map((w) =>
-        w.id === board.id
-          ? {
-              ...w,
-              columns: w.columns.map((c) =>
-                c.id === column.id ? { ...c, cards: [...c.cards, card] } : c
-              )
-            }
-          : w
-      )
-    }
-
-    await this.saveState(next)
-    return {
-      workspaceId: board.id,
-      workspaceName: board.name,
-      columnId: column.id,
-      columnTitle: column.title,
-      card
-    }
   }
 
   async updateTask(
@@ -274,51 +304,51 @@ export class BoardsService {
       todos?: KanbanTodo[]
     }
   ): Promise<TaskWithLocation> {
-    const state = await this.getState()
-    const loc = this.findTask(state, taskId)
+    return this.transact((state) => {
+      const loc = this.findTask(state, taskId)
 
-    if (
-      patch.priority !== undefined &&
-      patch.priority !== null &&
-      !isKanbanCardPriority(patch.priority)
-    ) {
-      throw new ValidationError(`Invalid priority: ${String(patch.priority)}`)
-    }
+      if (
+        patch.priority !== undefined &&
+        patch.priority !== null &&
+        !isKanbanCardPriority(patch.priority)
+      ) {
+        throw new ValidationError(`Invalid priority: ${String(patch.priority)}`)
+      }
 
-    const updatedCard: KanbanCard = {
-      ...loc.card,
-      ...(patch.text !== undefined ? { text: patch.text.trim() } : {}),
-      ...(patch.description !== undefined ? { description: patch.description } : {}),
-      ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
-      ...(patch.completed !== undefined ? { completed: patch.completed } : {}),
-      ...(patch.todos !== undefined ? { todos: patch.todos } : {})
-    }
+      const updatedCard: KanbanCard = {
+        ...loc.card,
+        ...(patch.text !== undefined ? { text: patch.text.trim() } : {}),
+        ...(patch.description !== undefined ? { description: patch.description } : {}),
+        ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
+        ...(patch.completed !== undefined ? { completed: patch.completed } : {}),
+        ...(patch.todos !== undefined ? { todos: patch.todos } : {})
+      }
 
-    if (!updatedCard.text) {
-      throw new ValidationError('Task title cannot be empty')
-    }
+      if (!updatedCard.text) {
+        throw new ValidationError('Task title cannot be empty')
+      }
 
-    const next: KanbanState = {
-      ...state,
-      workspaces: state.workspaces.map((w) =>
-        w.id === loc.workspaceId
-          ? {
-              ...w,
-              columns: w.columns.map((c) =>
-                c.id === loc.columnId
-                  ? {
-                      ...c,
-                      cards: c.cards.map((card) => (card.id === loc.card.id ? updatedCard : card))
-                    }
-                  : c
-              )
-            }
-          : w
-      )
-    }
+      const next: KanbanState = {
+        ...state,
+        workspaces: state.workspaces.map((w) =>
+          w.id === loc.workspaceId
+            ? {
+                ...w,
+                columns: w.columns.map((c) =>
+                  c.id === loc.columnId
+                    ? {
+                        ...c,
+                        cards: c.cards.map((card) => (card.id === loc.card.id ? updatedCard : card))
+                      }
+                    : c
+                )
+              }
+            : w
+        )
+      }
 
-    await this.saveState(next)
-    return { ...loc, card: updatedCard }
+      return { next: next, result: { ...loc, card: updatedCard } }
+    })
   }
 
   async moveTask(
@@ -326,68 +356,68 @@ export class BoardsService {
     targetColumnIdOrTitle: string,
     position?: number
   ): Promise<TaskWithLocation> {
-    const state = await this.getState()
-    const loc = this.findTask(state, taskId)
-    const board = state.workspaces.find((w) => w.id === loc.workspaceId)!
-    const targetColumn = this.findColumn(board, targetColumnIdOrTitle)
+    return this.transact((state) => {
+      const loc = this.findTask(state, taskId)
+      const board = state.workspaces.find((w) => w.id === loc.workspaceId)!
+      const targetColumn = this.findColumn(board, targetColumnIdOrTitle)
 
-    const next: KanbanState = {
-      ...state,
-      workspaces: state.workspaces.map((w) => {
-        if (w.id !== board.id) return w
-        const columnsWithoutCard = w.columns.map((c) =>
-          c.id === loc.columnId
-            ? { ...c, cards: c.cards.filter((card) => card.id !== loc.card.id) }
-            : c
-        )
-        return {
-          ...w,
-          columns: columnsWithoutCard.map((c) => {
-            if (c.id !== targetColumn.id) return c
-            const nextCards = [...c.cards]
-            const insertAt =
-              position !== undefined && position >= 0
-                ? Math.min(position, nextCards.length)
-                : nextCards.length
-            nextCards.splice(insertAt, 0, loc.card)
-            return { ...c, cards: nextCards }
-          })
-        }
-      })
-    }
+      const next: KanbanState = {
+        ...state,
+        workspaces: state.workspaces.map((w) => {
+          if (w.id !== board.id) return w
+          const columnsWithoutCard = w.columns.map((c) =>
+            c.id === loc.columnId
+              ? { ...c, cards: c.cards.filter((card) => card.id !== loc.card.id) }
+              : c
+          )
+          return {
+            ...w,
+            columns: columnsWithoutCard.map((c) => {
+              if (c.id !== targetColumn.id) return c
+              const nextCards = [...c.cards]
+              const insertAt =
+                position !== undefined && position >= 0
+                  ? Math.min(position, nextCards.length)
+                  : nextCards.length
+              nextCards.splice(insertAt, 0, loc.card)
+              return { ...c, cards: nextCards }
+            })
+          }
+        })
+      }
 
-    await this.saveState(next)
-    return {
-      workspaceId: board.id,
-      workspaceName: board.name,
-      columnId: targetColumn.id,
-      columnTitle: targetColumn.title,
-      card: loc.card
-    }
+      return { next: next, result: {
+        workspaceId: board.id,
+        workspaceName: board.name,
+        columnId: targetColumn.id,
+        columnTitle: targetColumn.title,
+        card: loc.card
+      } }
+    })
   }
 
   async deleteTask(taskId: string): Promise<boolean> {
-    const state = await this.getState()
-    const loc = this.findTask(state, taskId)
+    return this.transact((state) => {
+      const loc = this.findTask(state, taskId)
 
-    const next: KanbanState = {
-      ...state,
-      workspaces: state.workspaces.map((w) =>
-        w.id === loc.workspaceId
-          ? {
-              ...w,
-              columns: w.columns.map((c) =>
-                c.id === loc.columnId
-                  ? { ...c, cards: c.cards.filter((card) => card.id !== loc.card.id) }
-                  : c
-              )
-            }
-          : w
-      )
-    }
+      const next: KanbanState = {
+        ...state,
+        workspaces: state.workspaces.map((w) =>
+          w.id === loc.workspaceId
+            ? {
+                ...w,
+                columns: w.columns.map((c) =>
+                  c.id === loc.columnId
+                    ? { ...c, cards: c.cards.filter((card) => card.id !== loc.card.id) }
+                    : c
+                )
+              }
+            : w
+        )
+      }
 
-    await this.saveState(next)
-    return true
+      return { next: next, result: true }
+    })
   }
 
   private getActiveWorkspace(state: KanbanState): KanbanWorkspace {

@@ -77,3 +77,36 @@ test('BoardsService manages boards, columns, tasks, moves, and legacy migration'
     await fs.rm(tmpRoot, { recursive: true, force: true })
   }
 })
+
+test('BoardsService/NotesService never lose concurrent updates from two independent contexts', async () => {
+  const { createWritrContext } = await import('../src/index')
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'writr-concurrency-'))
+  const vault = path.join(tmp, 'vault')
+  try {
+    // Two contexts == two apps (e.g. desktop + CLI) sharing one vault, sharing nothing in memory.
+    const a = await createWritrContext({ configDir: path.join(tmp, 'cfgA'), defaultRootDir: vault })
+    const b = await createWritrContext({ configDir: path.join(tmp, 'cfgB'), defaultRootDir: vault })
+    const note = await a.notesService.createNote({ name: 'N', content: 'x' })
+
+    const jobs: Promise<unknown>[] = []
+    for (let i = 0; i < 12; i++) {
+      jobs.push(a.boardsService.createTask({ text: `a-${i}` }))
+      jobs.push(b.boardsService.createTask({ text: `b-${i}` }))
+    }
+    jobs.push(a.notesService.setNoteTag(note.path, 'tag-a'))
+    jobs.push(b.notesService.setNoteStatus(note.path, 'active'))
+    jobs.push(b.notesService.toggleNotePin(note.path, true))
+    await Promise.all(jobs)
+
+    const tasks = await a.boardsService.listTasks()
+    assert.equal(tasks.length, 24, 'every concurrently created task must survive')
+    const meta = await b.notesService.getMetadata()
+    assert.equal(Object.values(meta.tags)[0], 'tag-a')
+    assert.equal(Object.values(meta.statuses)[0], 'active')
+    assert.equal(meta.pinned.length, 1)
+    a.close()
+    b.close()
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true })
+  }
+})

@@ -22,7 +22,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: 'npm'
           cache-dependency-path: writer/package-lock.json
 
@@ -47,14 +47,9 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: 'npm'
           cache-dependency-path: writer/package-lock.json
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: '1.3.13'
 
       - name: Install dependencies
         working-directory: writer
@@ -68,29 +63,11 @@ jobs:
           npm run build
           npx electron-builder --mac --${{ matrix.arch }} --publish never
 
-      - name: Build & Compile Standalone CLI/TUI (writr-darwin-${{ matrix.arch }})
-        working-directory: writer
-        run: |
-          npm run build:terminal
-          OUT_FILE=dist/writr-darwin-${{ matrix.arch }} BUN_TARGET=bun-darwin-${{ matrix.arch }} npm --prefix apps/terminal run build:standalone
-
-      - name: Verify compiled CLI/TUI binary (arm64)
-        if: matrix.arch == 'arm64'
-        working-directory: writer/apps/terminal
-        shell: bash
-        run: ./dist/writr-darwin-arm64 --version
-
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
           name: macos-${{ matrix.arch }}
           path: writer/dist/*.dmg
-
-      - name: Upload terminal artifact (writr-darwin-${{ matrix.arch }})
-        uses: actions/upload-artifact@v4
-        with:
-          name: terminal-writr-darwin-${{ matrix.arch }}
-          path: writer/apps/terminal/dist/writr-darwin-${{ matrix.arch }}
 
   build-windows:
     needs: verify
@@ -102,7 +79,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: 'npm'
           cache-dependency-path: writer/package-lock.json
 
@@ -132,7 +109,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: 'npm'
           cache-dependency-path: writer/package-lock.json
 
@@ -155,21 +132,26 @@ jobs:
             writer/dist/*.deb
             writer/dist/*.snap
 
+  # Standalone CLI/TUI binaries. Each is built on (and smoke-tested by) a runner of its own platform,
+  # from a filtered install that never touches Electron or any other desktop dependency.
   build-terminal:
     needs: verify
     strategy:
+      fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
-            artifact: writr-linux-x64
-            target: bun-linux-x64
-            verify_bin: true
-            pack_npm: true
-          - os: windows-latest
-            artifact: writr-windows-x64.exe
-            target: bun-windows-x64
-            verify_bin: true
+          - { os: ubuntu-latest, artifact: writr-linux-x64, target: bun-linux-x64, smoke: true, npm_pack: true }
+          - { os: ubuntu-24.04-arm, artifact: writr-linux-arm64, target: bun-linux-arm64, smoke: true, optional: true }
+          - { os: windows-latest, artifact: writr-windows-x64.exe, target: bun-windows-x64, smoke: true }
+          - { os: macos-latest, artifact: writr-darwin-arm64, target: bun-darwin-arm64, smoke: true }
+          # Cross-compiled on Apple Silicon; not executed in CI (no Intel runner assumed).
+          - { os: macos-latest, artifact: writr-darwin-x64, target: bun-darwin-x64, smoke: false }
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.optional == true }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: writer
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -177,7 +159,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: 'npm'
           cache-dependency-path: writer/package-lock.json
 
@@ -186,30 +168,29 @@ jobs:
         with:
           bun-version: '1.3.13'
 
-      - name: Install dependencies
-        working-directory: writer
-        run: npm ci --ignore-scripts
+      - name: Install CLI workspaces only (no Electron)
+        run: npm ci --workspace=apps/terminal --workspace=packages/core --ignore-scripts
 
-      - name: Build core & terminal package
-        working-directory: writer
+      - name: Build core + CLI bundle
         run: npm run build:terminal
 
-      - name: Compile standalone CLI/TUI binary (${{ matrix.artifact }})
+      - name: Verify no desktop-only dependencies in bundle or tarball
+        run: npm --prefix apps/terminal run check:bundle
+
+      - name: Compile standalone binary (${{ matrix.artifact }})
         working-directory: writer/apps/terminal
         env:
           OUT_FILE: dist/${{ matrix.artifact }}
           BUN_TARGET: ${{ matrix.target }}
         run: npm run build:standalone
 
-      - name: Verify compiled CLI/TUI binary
-        if: matrix.verify_bin == true
+      - name: Smoke-test compiled binary
+        if: matrix.smoke == true
         working-directory: writer/apps/terminal
-        shell: bash
-        run: ./dist/${{ matrix.artifact }} --version
+        run: node scripts/smoke.mjs ./dist/${{ matrix.artifact }}
 
       - name: Pack npm tarball
-        if: matrix.pack_npm == true
-        working-directory: writer
+        if: matrix.npm_pack == true
         run: npm pack --workspace=apps/terminal --pack-destination=apps/terminal/dist
 
       - name: Upload terminal artifacts
@@ -226,13 +207,26 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
           path: artifacts
 
+      - name: Checksums and install scripts
+        run: |
+          mkdir -p release-assets
+          cp artifacts/terminal-*/writr-* release-assets/
+          cp artifacts/terminal-*/*.tgz release-assets/ 2>/dev/null || true
+          # Stamp the installers with this repository so `curl .../install.sh | sh` works as published.
+          sed "s|__WRITR_REPO__|${{ github.repository }}|g" writer/scripts/install.sh > release-assets/install.sh
+          sed "s|__WRITR_REPO__|${{ github.repository }}|g" writer/scripts/install.ps1 > release-assets/install.ps1
+          (cd release-assets && sha256sum writr-* *.tgz > SHA256SUMS && cat SHA256SUMS)
+
       - name: List artifacts
-        run: find artifacts -type f | head -30
+        run: find artifacts release-assets -type f | head -60
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
@@ -241,11 +235,10 @@ jobs:
           generate_release_notes: true
           files: |
             artifacts/**/*.dmg
-            artifacts/**/*.exe
+            artifacts/windows/*.exe
             artifacts/**/*.AppImage
             artifacts/**/*.deb
             artifacts/**/*.snap
-            artifacts/**/writr-*
-            artifacts/**/*.tgz
+            release-assets/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

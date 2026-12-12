@@ -2,6 +2,8 @@ export interface OutputWriter {
   stdout: (text: string) => void
   stderr: (text: string) => void
   isTTY: boolean
+  /** Raw, unbuffered stdout write (no added newline); used for streaming output such as `ai run`. */
+  write?: (text: string) => void
 }
 
 export const defaultOutputWriter = (): OutputWriter => ({
@@ -11,7 +13,10 @@ export const defaultOutputWriter = (): OutputWriter => ({
   stderr: (text: string) => {
     process.stderr.write(text.endsWith('\n') ? text : `${text}\n`)
   },
-  isTTY: Boolean(process.stdout.isTTY) && !process.env.NO_COLOR
+  isTTY: Boolean(process.stdout.isTTY) && !process.env.NO_COLOR,
+  write: (text: string) => {
+    process.stdout.write(text)
+  }
 })
 
 export function formatJson(data: unknown): string {

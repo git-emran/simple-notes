@@ -26,7 +26,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: 'npm'
           cache-dependency-path: writer/package-lock.json
 
@@ -41,3 +41,49 @@ jobs:
       - name: Build Desktop (Electron + Frontend)
         working-directory: writer
         run: npm run build
+
+  # The CLI/TUI must build, test and install WITHOUT Electron or any other desktop dependency,
+  # on every platform it ships for.
+  cli:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+        working-directory: writer
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+          cache-dependency-path: writer/package-lock.json
+
+      - name: Install CLI workspaces only (no Electron)
+        run: npm ci --workspace=apps/terminal --workspace=packages/core --ignore-scripts
+
+      - name: Build core + CLI bundle
+        run: npm run build:terminal
+
+      - name: Test core and CLI
+        run: npm test
+
+      - name: Verify bundle and tarball contain no desktop-only dependencies
+        run: npm --prefix apps/terminal run check:bundle
+
+      - name: Pack, install into an empty directory, and smoke-test
+        run: |
+          PACK_DIR="$RUNNER_TEMP/pack"
+          CLEAN_DIR="$RUNNER_TEMP/clean"
+          mkdir -p "$PACK_DIR" "$CLEAN_DIR"
+          npm pack --workspace=apps/terminal --pack-destination "$PACK_DIR"
+          cd "$CLEAN_DIR"
+          npm init -y >/dev/null
+          npm install "$PACK_DIR"/writr-terminal-*.tgz
+          node "$GITHUB_WORKSPACE/writer/apps/terminal/scripts/smoke.mjs" node ./node_modules/@writr/terminal/dist/writr.mjs

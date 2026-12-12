@@ -3,29 +3,36 @@
   "version": "3.3.0",
   "description": "Terminal CLI and keyboard-first TUI for Writer / Simple Notes",
   "type": "module",
+  "license": "MIT",
   "bin": {
-    "writr": "./dist/bin.js"
+    "writr": "./dist/writr.mjs"
   },
-  "main": "./dist/index.js",
+  "files": [
+    "dist/writr.mjs",
+    "README.md"
+  ],
   "scripts": {
-    "build": "tsc -p tsconfig.json && node -e \"const fs=require('fs');if(process.platform!=='win32')fs.chmodSync('dist/bin.js',0o755)\"",
+    "build": "tsc -p tsconfig.json && node scripts/build-bundle.mjs",
+    "build:bundle": "node scripts/build-bundle.mjs",
     "build:standalone": "node ./scripts/build-standalone.mjs",
+    "check:bundle": "node ./scripts/check-bundle.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "npm --prefix ../../packages/core run build && tsc -p tsconfig.test.json && node --test dist-test/test/*.test.js",
-    "start": "node ./dist/bin.js",
+    "start": "node ./dist/writr.mjs",
     "clean": "node -e \"const fs=require('fs');fs.rmSync('dist',{recursive:true,force:true});fs.rmSync('dist-test',{recursive:true,force:true})\""
   },
-  "dependencies": {
-    "@writr/core": "1.0.0",
-    "ink": "^5.2.1",
-    "react": "^18.2.0"
-  },
   "devDependencies": {
+    "@commander-js/extra-typings": "^15.1.0",
     "@types/node": "^18.17.5",
     "@types/react": "^18.2.20",
+    "@writr/core": "1.0.0",
+    "commander": "^15.1.0",
+    "esbuild": "^0.28.0",
+    "ink": "^5.2.1",
+    "react": "^18.2.0",
     "typescript": "^5.1.6"
   },
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=22"
   }
 }

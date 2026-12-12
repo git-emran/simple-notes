@@ -32,16 +32,25 @@ export interface NoteRepository {
   ensureWelcomeNote(welcomeContent: string): Promise<string | null>
 }
 
+export interface SaveOptions {
+  /** Reject with ConflictError when the stored document changed since this stamp (see getStamp). */
+  expectedMtimeMs?: number
+}
+
 export interface BoardRepository {
   load(vaultRoot: string): Promise<KanbanState>
-  save(vaultRoot: string, state: KanbanState): Promise<KanbanState>
+  save(vaultRoot: string, state: KanbanState, options?: SaveOptions): Promise<KanbanState>
   exists(vaultRoot: string): Promise<boolean>
+  /** Concurrency stamp of the stored document (0 when absent). Read it *before* load(). */
+  getStamp?(vaultRoot: string): Promise<number>
 }
 
 export interface MetadataRepository {
   load(vaultRoot: string): Promise<VaultMetadataState>
-  save(vaultRoot: string, state: VaultMetadataState): Promise<VaultMetadataState>
+  save(vaultRoot: string, state: VaultMetadataState, options?: SaveOptions): Promise<VaultMetadataState>
   exists(vaultRoot: string): Promise<boolean>
+  /** Concurrency stamp of the stored document (0 when absent). Read it *before* load(). */
+  getStamp?(vaultRoot: string): Promise<number>
 }
 
 export interface WorkspaceRepository {
