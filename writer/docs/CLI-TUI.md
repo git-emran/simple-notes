@@ -6,34 +6,34 @@
 
 ## Installation & Distribution
 
-### 1. npm / npx (Node.js >= 18)
-From source workspace:
-```bash
-npm --prefix packages/core run build
-npm --prefix apps/terminal run build
-npm link --workspace=apps/terminal
-```
-Or install directly as an npm package once published:
-```bash
-npm install -g @writr/terminal
-```
+### 1. Standalone binary (recommended, no Node required)
+Each GitHub Release ships `writr-<os>-<arch>` binaries plus `SHA256SUMS`.
 
-### 2. Standalone Executable (Bun `>= 1.3`, zero Node/Electron required)
-Compile a self-contained native binary:
 ```bash
-cd apps/terminal
-npm run build:standalone
-./dist/writr --help
+# macOS / Linux
+curl -fsSL https://github.com/<owner>/<repo>/releases/latest/download/install.sh | sh
+# Windows (PowerShell)
+irm https://github.com/<owner>/<repo>/releases/latest/download/install.ps1 | iex
 ```
-Cross-compilation targets supported by `bun build --compile`:
-- `bun-darwin-arm64`, `bun-darwin-x64`
-- `bun-linux-x64`, `bun-linux-arm64`
-- `bun-windows-x64`
+The installers verify the SHA-256 checksum before installing and refuse on mismatch. Environment: `WRITR_VERSION`, `WRITR_INSTALL_DIR`, `WRITR_BASE_URL`; `WRITR_NO_MODIFY_PATH=1` (Windows) skips the PATH edit. Release builds stamp the repository into the scripts; an unstamped copy from the source tree refuses to run.
 
-### 3. Homebrew / Linux / Windows
-- **macOS (Homebrew):** Distribute prebuilt tarball + formula pointing `bin.install "writr"` to the compiled executable or Node CLI tarball (`depends_on "node"`).
-- **Linux:** Distribute via npm (`npm i -g @writr/terminal`), standalone binary tarball under `/usr/local/bin/writr`, or `.deb`/AUR wrapping either.
-- **Windows:** Supported via `npm i -g @writr/terminal` (PowerShell/CMD/Windows Terminal) or standalone `writr.exe`; external editor defaults to `notepad` when `$EDITOR`/`$VISUAL` is unset.
+Targets: `linux-x64`, `linux-arm64`, `windows-x64`, `darwin-arm64`, `darwin-x64`. The darwin binaries are unsigned.
+
+### 2. npm tarball (Node >= 22)
+The release also attaches an npm tarball with `@writr/core` bundled in (single file `dist/writr.mjs`, no runtime dependencies, no Electron):
+```bash
+npm install -g ./writr-terminal-<version>.tgz
+```
+It is not published to the npm registry; the package name/scope is undecided.
+
+### 3. From source
+```bash
+cd writer
+npm ci --workspace=apps/terminal --workspace=packages/core --ignore-scripts   # CLI only, no Electron
+npm run build:terminal
+node apps/terminal/dist/writr.mjs --help
+npm --prefix apps/terminal run build:standalone                               # needs Bun
+```
 
 ---
 
@@ -65,53 +65,75 @@ You can also override config directory via `WRITR_CONFIG_DIR=<dir>`.
 
 ## CLI Reference
 
-Run `writr --help` at any time. All commands support `--json` for machine-readable output and `--vault <path>`.
+`writr --help` and `writr <command> --help` are authoritative. Global options: `-V, --vault <path>`, `-j, --json`, `--yes`, `-v, --version`.
 
 ### Notes
 ```bash
-writr notes list
-writr notes create "Project Ideas"
-writr notes create "Piped Note" < draft.md
+writr notes list | tree | path <id>
+writr notes create "Project Ideas"             # body from --content, --stdin, or piped stdin
 writr notes show "Project Ideas"
-writr notes edit "Project Ideas"               # opens $EDITOR or reads stdin / --content
-writr notes delete "Project Ideas"
+writr notes edit "Project Ideas"               # $EDITOR, or --content / --stdin
+writr notes append "Project Ideas" --content "- more"
+writr notes mv "a.md" "Folder/a.md"            # destination is vault-relative
+writr notes cp "a.md"
+writr notes mkdir "Folder/Sub"
+writr notes canvas "Sketch"
+writr notes pin|unpin "a.md"
+writr notes delete "a.md"                      # moves to <vault>/.writr/trash
+writr notes delete "a.md" --permanent --yes    # irreversible
 writr notes search "typescript" --status active --tag core
 writr notes daily
-writr notes status "Project Ideas" active      # active | "on hold" | completed | dropped | clear
-writr notes tag "Project Ideas" roadmap
+writr notes status "a.md" active               # active | "on hold" | completed | dropped | clear
+writr notes tag "a.md" roadmap
 ```
 
-### Kanban Boards & Tasks
+### Kanban
 ```bash
-writr boards list
-writr boards create "Development"
-writr boards switch "Development"
-writr boards add-column "Review" --board "Development"
-
-writr tasks list --board "Development"
-writr tasks create "Implement authentication" --board "Development" --priority high
-writr tasks move <task-id> --column done
-writr tasks update <task-id> --complete --priority medium
-writr tasks delete <task-id>
+writr boards list | create <name> | switch <name> | delete <name>
+writr boards add-column <title> --board <b> | rename-column | delete-column
+writr tasks list|show|create|move|update|delete ...
 ```
 
-### Workspaces
+### Workspaces, AI, config, completion
 ```bash
-writr workspace list
-writr workspace current
-writr workspace add personal ~/Notes/Personal
-writr workspace switch personal
-writr workspace switch default
-writr workspace remove personal
+writr workspace list | current | add <name> <path> | switch <name> | remove <name>
+writr ai models
+writr ai run "summarize" --note a.md --append      # streams to stdout; --out <file> to write a file
+writr config list | get <key> | set <key> <value> | unset <key>    # keys: ai.key, ai.model (--reveal shows secrets)
+writr completion bash|zsh|fish|powershell
 ```
+Completion install examples: `writr completion bash > ~/.local/share/bash-completion/completions/writr`, `writr completion zsh > "${fpath[1]}/_writr"`, `writr completion powershell | Out-String | Invoke-Expression`.
+
+### Deleting
+Deletion is soft by default: items move to `<vault>/.writr/trash/<timestamp>-<name>` (hidden from the note tree). `--permanent` deletes for good. Destructive commands prompt in a terminal and **require `--yes` when non-interactive** (otherwise exit 2). The desktop app still uses the OS trash.
+
+### stdin
+Content is read from stdin with `--stdin`, or implicitly when stdin is a pipe or file (a 2 s first-byte grace period applies to slow producers). An interactive terminal is never read.
+
+### Output and errors
+stdout carries data, stderr carries diagnostics. With `--json`, successes are JSON on stdout and errors are `{"error": "<message>", "code": <exit code>}` on stderr. `writr --version --json` prints `{"version": "..."}`.
+
+### Environment variables
+| Variable | Purpose |
+| :--- | :--- |
+| `WRITR_VAULT` | Vault path (below `--vault`) |
+| `WRITR_CONFIG_DIR` | Config directory override |
+| `OPENROUTER_API_KEY` | AI key (takes precedence over `writr config set ai.key`) |
+| `WRITR_AI_MODEL` | Default AI model (below `--model`) |
+| `WRITR_AI_BASE_URL` | Alternative OpenRouter-compatible endpoint |
+
+The CLI stores its own settings in `<configDir>/writr-cli.json` (mode 0600 on POSIX; plaintext on Windows). The desktop app's AI key lives in the browser profile and is not shared.
+
+### Concurrency
+Board and metadata changes are read-modify-write with an mtime check, an in-process queue, a short cross-process lock, and up to 8 retries with backoff. This is best effort: heavy contention can still end in exit code 4 (conflict), which is safe to retry. The desktop app saves whole Kanban snapshots and is still last-writer-wins.
 
 ### Exit Codes
-* `0`: Success
-* `1`: Unexpected runtime or I/O error
-* `2`: Invalid CLI syntax or validation error
-* `3`: Resource not found (note, board, column, task, workspace)
-* `4`: Optimistic concurrency conflict (file modified externally before write)
-* `5`: Path escapes vault boundary (`PathOutsideRootError`)
+* `0` Success
+* `1` Unexpected runtime or I/O error
+* `2` Invalid syntax, validation error, or confirmation required without `--yes`
+* `3` Resource not found
+* `4` Concurrency conflict
+* `5` Path escapes the vault boundary
 
 ---
 
@@ -157,4 +179,4 @@ Custom keybindings can be placed in `<configDir>/tui-keybindings.json`.
   npm run release -- patch --dry-run   # preview & verify
   npm run release -- patch --push      # verify, commit, tag vX.Y.Z, and push
   ```
-  Pushing tag `v*` triggers [release.yml](file:///Users/emranhossain/portfolio-projects/simple-notes/.github/workflows/release.yml), which runs `npm run verify`, builds Desktop installers (macOS, Windows, Linux) AND compiles standalone `writr` binaries + `@writr/terminal` npm tarball into the GitHub Release.
+  Pushing tag `v*` triggers `.github/workflows/release.yml`, which runs `npm run verify`, builds the desktop installers, builds and smoke-tests the `writr` binaries on native runners, and publishes them with `SHA256SUMS`, the install scripts and the npm tarball as a draft GitHub Release. Note: the TUI inside a compiled binary was verified on Windows only.

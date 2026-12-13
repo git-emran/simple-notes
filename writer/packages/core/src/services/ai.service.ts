@@ -1,4 +1,7 @@
-const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1'
+const DEFAULT_OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1'
+/** WRITR_AI_BASE_URL lets tests and self-hosted gateways point at an OpenAI-compatible endpoint. */
+const openRouterBaseUrl = (): string =>
+  (typeof process !== 'undefined' && process.env?.WRITR_AI_BASE_URL?.trim()) || DEFAULT_OPENROUTER_BASE_URL
 const OPENROUTER_TIMEOUT_MS = 90_000
 const OPENROUTER_MAX_RETRIES = 2
 const OPENROUTER_MAX_OUTPUT_TOKENS = 1024
@@ -23,7 +26,7 @@ const fallbackFreeModels: AiModelInfo[] = [
 
 export const listFreeAiModels = async (apiKey?: string): Promise<AiModelInfo[]> => {
   try {
-    const response = await fetch(`${OPENROUTER_BASE_URL}/models`, {
+    const response = await fetch(`${openRouterBaseUrl()}/models`, {
       headers: {
         'Content-Type': 'application/json',
         Authorization: apiKey?.trim() ? `Bearer ${apiKey.trim()}` : '',
@@ -93,7 +96,7 @@ export const generateWithAi = async ({
 
       let response: Response | null = null
       try {
-        response = await fetch(`${OPENROUTER_BASE_URL}/chat/completions`, {
+        response = await fetch(`${openRouterBaseUrl()}/chat/completions`, {
           method: 'POST',
           signal: controller.signal,
           headers: {
@@ -201,7 +204,7 @@ export const streamWithAi = async (
       return
     }
 
-    const response = await fetch(`${OPENROUTER_BASE_URL}/chat/completions`, {
+    const response = await fetch(`${openRouterBaseUrl()}/chat/completions`, {
       method: 'POST',
       signal,
       headers: {

@@ -43,7 +43,7 @@ export class VaultWatcher {
   }
 
   private scheduleEmit(eventType: 'rename' | 'change', fullPath: string): void {
-    if (fullPath.endsWith('.tmp')) return
+    if (fullPath.endsWith('.tmp') || fullPath.endsWith('.lock')) return
     if (this.isInternalWrite(fullPath)) return
 
     const resolved = path.resolve(fullPath)

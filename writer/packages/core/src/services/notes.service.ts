@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { NotFoundError, ValidationError } from '../domain/errors'
+import { ConflictError, NotFoundError, ValidationError } from '../domain/errors'
 import {
   isValidNoteStatus,
   NoteStatus,
@@ -18,6 +18,9 @@ import {
 } from '../domain/note'
 import { WritrEventBus } from '../events/event-bus'
 import { CreateNoteInput, MetadataRepository, NoteRepository, SaveNoteInput } from '../repositories/contracts'
+import { retryBackoff, runExclusive } from '../concurrency'
+
+const MAX_TRANSACTION_ATTEMPTS = 8
 
 export class NotesService {
   constructor(
@@ -28,6 +31,36 @@ export class NotesService {
 
   getRootDir(): string {
     return this.noteRepo.getRootDir()
+  }
+
+  /**
+   * Guarded read-modify-write of the shared metadata document: the stamp is read before the state, the write
+   * is rejected if another process changed the file meanwhile, and the whole update is retried on fresh state.
+   */
+  private async updateMetadata(
+    rootDir: string,
+    update: (meta: VaultMetadataState) => VaultMetadataState
+  ): Promise<VaultMetadataState> {
+    return runExclusive(`metadata:${rootDir}`, async () => {
+      for (let attempt = 1; ; attempt++) {
+        const stamp = await this.metadataRepo.getStamp?.(rootDir)
+        const meta = await this.metadataRepo.load(rootDir)
+        const next = update(meta)
+        try {
+          return await this.metadataRepo.save(
+            rootDir,
+            next,
+            stamp === undefined ? undefined : { expectedMtimeMs: stamp }
+          )
+        } catch (error) {
+          if (error instanceof ConflictError && attempt < MAX_TRANSACTION_ATTEMPTS) {
+            await retryBackoff(attempt)
+            continue
+          }
+          throw error
+        }
+      }
+    })
   }
 
   async listRootNotes(): Promise<NoteInfo[]> {
@@ -184,11 +217,9 @@ export class NotesService {
     const ok = await this.noteRepo.movePath(resolvedSrc, resolvedDest)
     if (!ok) return false
 
-    const meta = await this.metadataRepo.load(rootDir)
     const srcKey = toVaultRelativeKey(rootDir, resolvedSrc)
     const destKey = toVaultRelativeKey(rootDir, resolvedDest)
-    const nextMeta = remapVaultMetadataKeys(meta, srcKey, destKey)
-    await this.metadataRepo.save(rootDir, nextMeta)
+    await this.updateMetadata(rootDir, (meta) => remapVaultMetadataKeys(meta, srcKey, destKey))
 
     this.bus.emit('note:moved', { src: resolvedSrc, dest: resolvedDest })
     this.bus.emit('metadata:updated', { vaultRoot: rootDir })
@@ -211,9 +242,8 @@ export class NotesService {
     if (!ok) return false
 
     // Clean metadata entries matching deleted path or folder
-    const meta = await this.metadataRepo.load(rootDir)
     const key = normalizeSlashPath(toVaultRelativeKey(rootDir, targetPath))
-    const nextMeta: VaultMetadataState = {
+    await this.updateMetadata(rootDir, (meta) => ({
       version: 1,
       statuses: Object.fromEntries(
         Object.entries(meta.statuses).filter(([k]) => k !== key && !k.startsWith(`${key}/`))
@@ -222,8 +252,7 @@ export class NotesService {
         Object.entries(meta.tags).filter(([k]) => k !== key && !k.startsWith(`${key}/`))
       ),
       pinned: meta.pinned.filter((k) => k !== key && !k.startsWith(`${key}/`))
-    }
-    await this.metadataRepo.save(rootDir, nextMeta)
+    }))
 
     this.bus.emit('note:deleted', { path: targetPath })
     this.bus.emit('metadata:updated', { vaultRoot: rootDir })
@@ -238,19 +267,16 @@ export class NotesService {
     const notePath = await this.resolveNotePath(idOrPath)
     const rootDir = this.getRootDir()
     const key = toVaultRelativeKey(rootDir, notePath)
-    const meta = await this.metadataRepo.load(rootDir)
-
-    const nextStatuses = { ...meta.statuses }
-    if (!status) {
-      delete nextStatuses[key]
-    } else {
-      if (!isValidNoteStatus(status)) {
-        throw new ValidationError(`Invalid note status: ${status}`)
-      }
-      nextStatuses[key] = status
+    if (status && !isValidNoteStatus(status)) {
+      throw new ValidationError(`Invalid note status: ${status}`)
     }
 
-    const saved = await this.metadataRepo.save(rootDir, { ...meta, statuses: nextStatuses })
+    const saved = await this.updateMetadata(rootDir, (meta) => {
+      const nextStatuses = { ...meta.statuses }
+      if (!status) delete nextStatuses[key]
+      else nextStatuses[key] = status
+      return { ...meta, statuses: nextStatuses }
+    })
     this.bus.emit('metadata:updated', { vaultRoot: rootDir })
     return saved
   }
@@ -259,16 +285,13 @@ export class NotesService {
     const notePath = await this.resolveNotePath(idOrPath)
     const rootDir = this.getRootDir()
     const key = toVaultRelativeKey(rootDir, notePath)
-    const meta = await this.metadataRepo.load(rootDir)
 
-    const nextTags = { ...meta.tags }
-    if (!tag || !tag.trim()) {
-      delete nextTags[key]
-    } else {
-      nextTags[key] = tag.trim()
-    }
-
-    const saved = await this.metadataRepo.save(rootDir, { ...meta, tags: nextTags })
+    const saved = await this.updateMetadata(rootDir, (meta) => {
+      const nextTags = { ...meta.tags }
+      if (!tag || !tag.trim()) delete nextTags[key]
+      else nextTags[key] = tag.trim()
+      return { ...meta, tags: nextTags }
+    })
     this.bus.emit('metadata:updated', { vaultRoot: rootDir })
     return saved
   }
@@ -277,15 +300,14 @@ export class NotesService {
     const notePath = await this.resolveNotePath(idOrPath)
     const rootDir = this.getRootDir()
     const key = toVaultRelativeKey(rootDir, notePath)
-    const meta = await this.metadataRepo.load(rootDir)
 
-    const currentlyPinned = meta.pinned.includes(key)
-    const shouldPin = pinned ?? !currentlyPinned
-    const nextPinned = shouldPin
-      ? Array.from(new Set([...meta.pinned, key]))
-      : meta.pinned.filter((k) => k !== key)
-
-    const saved = await this.metadataRepo.save(rootDir, { ...meta, pinned: nextPinned })
+    const saved = await this.updateMetadata(rootDir, (meta) => {
+      const shouldPin = pinned ?? !meta.pinned.includes(key)
+      const nextPinned = shouldPin
+        ? Array.from(new Set([...meta.pinned, key]))
+        : meta.pinned.filter((k) => k !== key)
+      return { ...meta, pinned: nextPinned }
+    })
     this.bus.emit('metadata:updated', { vaultRoot: rootDir })
     return saved
   }

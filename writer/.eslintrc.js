@@ -35,5 +35,51 @@ module.exports = {
     'no-console': 'warn',
     'no-unused-vars': 'off' // Use TypeScript version instead
   },
+  overrides: [
+    {
+      // Architecture boundary: the shared core must stay runtime-neutral (no UI / Electron / app imports)
+      files: ['packages/core/src/**/*.ts'],
+      rules: {
+        'no-restricted-imports': [
+          'error',
+          {
+            patterns: [
+              {
+                group: ['electron', 'electron/*', 'react', 'react/*', 'react-dom', 'react-dom/*', 'ink', 'ink/*'],
+                message: '@writr/core must not depend on Electron, React or terminal UI libraries.'
+              },
+              {
+                group: ['**/apps/**', '**/src/main/**', '**/src/renderer/**', '**/src/preload/**'],
+                message: '@writr/core must not import from applications.'
+              }
+            ]
+          }
+        ],
+        'no-restricted-globals': [
+          'error',
+          { name: 'window', message: '@writr/core must not use browser globals.' },
+          { name: 'document', message: '@writr/core must not use browser globals.' },
+          { name: 'localStorage', message: '@writr/core must not use browser globals.' }
+        ]
+      }
+    },
+    {
+      // The CLI/TUI must never pull in the desktop runtime
+      files: ['apps/terminal/src/**/*.{ts,tsx}'],
+      rules: {
+        'no-restricted-imports': [
+          'error',
+          {
+            patterns: [
+              {
+                group: ['electron', 'electron/*', 'react-dom', 'react-dom/*', 'node-pty', '@codemirror/*', '**/src/main/**', '**/src/renderer/**', '**/src/preload/**'],
+                message: 'The terminal app must not depend on desktop-only modules.'
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
   ignorePatterns: ['node_modules/', 'dist/', 'dist-test/', 'out/', 'release/']
 }
