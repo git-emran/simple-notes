@@ -47,7 +47,7 @@ macOS Gatekeeper quarantines apps that aren't signed with an Apple Developer cer
 
 
 
-### **Agile Kanban Boards**
+### **Kanban Boards**
 
 - **Task Management:** Maintain project velocity with an integrated Kanban board to organize backlog tasks, in-progress items, and milestones.
 
@@ -162,7 +162,7 @@ Designed to act as a lightweight dev utility, Writer provides rich code completi
 
 # Why Writer?
 
-Most note-taking systems are bloated with cloud synchronizations or rigid database structures. Writer is custom-built for developers who prefer the speed of local files, the precision of Vim keys, and the utility of LSP assistance. 
+Most note-taking systems are bloated with cloud synchronizations or rigid database structures. Writer is custom-built for developers who prefer the speed of local files, the precision of Vim key bindings, and the utility of LSP assistance. 
 
 It is a lightweight desktop client that complements the modern terminal workflow, turning rapid, disposable brain dumps into highly-organized markdown documentation without the overhead of heavy IDEs.
 
