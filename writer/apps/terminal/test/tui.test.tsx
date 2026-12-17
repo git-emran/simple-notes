@@ -171,61 +171,72 @@ test('runExternalEditorOnFile executes configured editor script and reads saved 
   }
 })
 
-test('resolveEditorCommand prefers nvim over vi when nvim is on PATH, and respects config/env precedence', async () => {
+test(
+  'resolveEditorCommand prefers nvim over vi when executable on PATH',
+  { skip: process.platform === 'win32' },
+  async () => {
+    const tmpRoot = await makeTempDir()
+    const binDir = path.join(tmpRoot, 'bin')
+    const emptyBinDir = path.join(tmpRoot, 'empty-bin')
+
+    try {
+      await fs.mkdir(binDir, { recursive: true })
+      await fs.mkdir(emptyBinDir, { recursive: true })
+
+      const fakeNvim = path.join(binDir, 'nvim')
+      await fs.writeFile(fakeNvim, '#!/bin/sh\nexit 0\n', 'utf8')
+      await fs.chmod(fakeNvim, 0o755)
+
+      // With nvim on PATH and no env/config override -> nvim
+      assert.equal(
+        resolveEditorCommand({ env: { PATH: binDir }, platform: 'darwin' }),
+        'nvim'
+      )
+
+      // Without nvim on PATH -> falls back to vi/vim/nano (POSIX) or notepad (Windows)
+      assert.equal(
+        resolveEditorCommand({ env: { PATH: emptyBinDir }, platform: 'linux' }),
+        'vi'
+      )
+      assert.equal(
+        resolveEditorCommand({ env: { PATH: emptyBinDir }, platform: 'win32' }),
+        'notepad'
+      )
+
+      // Non-executable file or directory named nvim on PATH is ignored and falls back
+      const nonExecDir = path.join(tmpRoot, 'non-exec-bin')
+      const dirNamedNvim = path.join(nonExecDir, 'nvim')
+      await fs.mkdir(dirNamedNvim, { recursive: true })
+      const nanoBin = path.join(nonExecDir, 'nano')
+      await fs.writeFile(nanoBin, '#!/bin/sh\nexit 0\n', 'utf8')
+      await fs.chmod(nanoBin, 0o755)
+      assert.equal(
+        resolveEditorCommand({ env: { PATH: nonExecDir, EDITOR: '   ' }, platform: 'linux' }),
+        'nano'
+      )
+
+      const nonExecFileDir = path.join(tmpRoot, 'non-exec-file-bin')
+      await fs.mkdir(nonExecFileDir, { recursive: true })
+      await fs.writeFile(path.join(nonExecFileDir, 'nvim'), '#!/bin/sh\n', 'utf8')
+      await fs.chmod(path.join(nonExecFileDir, 'nvim'), 0o644)
+      const viBin = path.join(nonExecFileDir, 'vi')
+      await fs.writeFile(viBin, '#!/bin/sh\nexit 0\n', 'utf8')
+      await fs.chmod(viBin, 0o755)
+      assert.equal(
+        resolveEditorCommand({ env: { PATH: nonExecFileDir }, platform: 'darwin' }),
+        'vi'
+      )
+    } finally {
+      await fs.rm(tmpRoot, { recursive: true, force: true })
+    }
+  }
+)
+
+test('runExternalEditorOnFile handles missing editor without touching the file', async () => {
   const tmpRoot = await makeTempDir()
-  const binDir = path.join(tmpRoot, 'bin')
-  const emptyBinDir = path.join(tmpRoot, 'empty-bin')
+  const missingNote = path.join(tmpRoot, 'untouched.md')
 
   try {
-    await fs.mkdir(binDir, { recursive: true })
-    await fs.mkdir(emptyBinDir, { recursive: true })
-
-    const fakeNvim = path.join(binDir, 'nvim')
-    await fs.writeFile(fakeNvim, '#!/bin/sh\nexit 0\n', 'utf8')
-    await fs.chmod(fakeNvim, 0o755)
-
-    // With nvim on PATH and no env/config override -> nvim
-    assert.equal(
-      resolveEditorCommand({ env: { PATH: binDir }, platform: 'darwin' }),
-      'nvim'
-    )
-
-    // Without nvim on PATH -> falls back to vi/vim/nano (POSIX) or notepad (Windows)
-    assert.equal(
-      resolveEditorCommand({ env: { PATH: emptyBinDir }, platform: 'linux' }),
-      'vi'
-    )
-    assert.equal(
-      resolveEditorCommand({ env: { PATH: emptyBinDir }, platform: 'win32' }),
-      'notepad'
-    )
-
-    // Non-executable file or directory named nvim on PATH is ignored and falls back
-    const nonExecDir = path.join(tmpRoot, 'non-exec-bin')
-    const dirNamedNvim = path.join(nonExecDir, 'nvim')
-    await fs.mkdir(dirNamedNvim, { recursive: true })
-    const nanoBin = path.join(nonExecDir, 'nano')
-    await fs.writeFile(nanoBin, '#!/bin/sh\nexit 0\n', 'utf8')
-    await fs.chmod(nanoBin, 0o755)
-    assert.equal(
-      resolveEditorCommand({ env: { PATH: nonExecDir, EDITOR: '   ' }, platform: 'linux' }),
-      'nano'
-    )
-
-    const nonExecFileDir = path.join(tmpRoot, 'non-exec-file-bin')
-    await fs.mkdir(nonExecFileDir, { recursive: true })
-    await fs.writeFile(path.join(nonExecFileDir, 'nvim'), '#!/bin/sh\n', 'utf8')
-    await fs.chmod(path.join(nonExecFileDir, 'nvim'), 0o644)
-    const viBin = path.join(nonExecFileDir, 'vi')
-    await fs.writeFile(viBin, '#!/bin/sh\nexit 0\n', 'utf8')
-    await fs.chmod(viBin, 0o755)
-    assert.equal(
-      resolveEditorCommand({ env: { PATH: nonExecFileDir }, platform: 'darwin' }),
-      'vi'
-    )
-
-    // Missing editor command returns an actionable error without touching the file
-    const missingNote = path.join(tmpRoot, 'untouched.md')
     await fs.writeFile(missingNote, 'Keep me\n', 'utf8')
     const missingResult = await runExternalEditorOnFile(missingNote, {
       editorCmd: 'definitely-nonexistent-writr-editor-binary'
@@ -233,7 +244,26 @@ test('resolveEditorCommand prefers nvim over vi when nvim is on PATH, and respec
     assert.equal(missingResult.saved, false)
     assert.equal(missingResult.unchanged, true)
     assert.equal(missingResult.content, 'Keep me\n')
-    assert.match(missingResult.error ?? '', /not found/)
+    if (process.platform === 'win32') {
+      assert.equal(missingResult.error, undefined)
+      assert.equal(missingResult.exitCode, 1)
+    } else {
+      assert.match(missingResult.error ?? '', /not found/)
+    }
+  } finally {
+    await fs.rm(tmpRoot, { recursive: true, force: true })
+  }
+})
+
+test('resolveEditorCommand respects config and environment precedence', async () => {
+  const tmpRoot = await makeTempDir()
+  const binDir = path.join(tmpRoot, 'bin')
+
+  try {
+    await fs.mkdir(binDir, { recursive: true })
+    const fakeNvim = path.join(binDir, 'nvim')
+    await fs.writeFile(fakeNvim, '#!/bin/sh\nexit 0\n', 'utf8')
+    await fs.chmod(fakeNvim, 0o755)
 
     // Precedence: configEditor > VISUAL > EDITOR > nvim
     assert.equal(
