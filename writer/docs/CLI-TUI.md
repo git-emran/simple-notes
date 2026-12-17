@@ -72,7 +72,7 @@ You can also override config directory via `WRITR_CONFIG_DIR=<dir>`.
 writr notes list | tree | path <id>
 writr notes create "Project Ideas"             # body from --content, --stdin, or piped stdin
 writr notes show "Project Ideas"
-writr notes edit "Project Ideas"               # $EDITOR, or --content / --stdin
+writr notes edit "Project Ideas"               # external editor (nvim/$EDITOR), or --content / --stdin
 writr notes append "Project Ideas" --content "- more"
 writr notes mv "a.md" "Folder/a.md"            # destination is vault-relative
 writr notes cp "a.md"
@@ -99,7 +99,7 @@ writr tasks list|show|create|move|update|delete ...
 writr workspace list | current | add <name> <path> | switch <name> | remove <name>
 writr ai models
 writr ai run "summarize" --note a.md --append      # streams to stdout; --out <file> to write a file
-writr config list | get <key> | set <key> <value> | unset <key>    # keys: ai.key, ai.model (--reveal shows secrets)
+writr config list | get <key> | set <key> <value> | unset <key>    # keys: ai.key, ai.model, editor (--reveal shows secrets)
 writr completion bash|zsh|fish|powershell
 ```
 Completion install examples: `writr completion bash > ~/.local/share/bash-completion/completions/writr`, `writr completion zsh > "${fpath[1]}/_writr"`, `writr completion powershell | Out-String | Invoke-Expression`.
