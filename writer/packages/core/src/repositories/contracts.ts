@@ -43,6 +43,8 @@ export interface BoardRepository {
   exists(vaultRoot: string): Promise<boolean>
   /** Concurrency stamp of the stored document (0 when absent). Read it *before* load(). */
   getStamp?(vaultRoot: string): Promise<number>
+  /** Serialize a read-modify-write transaction across processes when supported. */
+  withLock?<T>(vaultRoot: string, fn: () => Promise<T>): Promise<T>
 }
 
 export interface MetadataRepository {
@@ -51,6 +53,8 @@ export interface MetadataRepository {
   exists(vaultRoot: string): Promise<boolean>
   /** Concurrency stamp of the stored document (0 when absent). Read it *before* load(). */
   getStamp?(vaultRoot: string): Promise<number>
+  /** Serialize a read-modify-write transaction across processes when supported. */
+  withLock?<T>(vaultRoot: string, fn: () => Promise<T>): Promise<T>
 }
 
 export interface WorkspaceRepository {
