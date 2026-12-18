@@ -12,6 +12,7 @@ import {
   type WritrContext
 } from '@writr/core'
 import { runExternalEditorOnFile } from '../../tui/editor.js'
+import { readConfig } from '../config-store.js'
 import { emit, withContext, type CliEnv } from '../context.js'
 import { formatJson, formatTable, formatTimestamp } from '../formatters.js'
 import { confirmAction } from '../prompt.js'
@@ -148,10 +149,11 @@ export function registerNotes(program: Command, env: CliEnv): void {
 
   notes
     .command('edit')
-    .description('Replace a note body (--content, --stdin, pipe) or open $EDITOR')
+    .description('Replace a note body (--content, --stdin, pipe) or open an external editor')
     .argument('<note...>')
     .option('--content <text>', 'new body ("-" reads stdin)')
     .option('--stdin', 'read the new body from stdin')
+    .option('--editor <command>', 'external editor command (overrides config and $VISUAL/$EDITOR)')
     .action(async (target, opts, cmd) =>
       withContext(cmd, env, async (ctx, g) => {
         const doc = await ctx.notesService.getNote(joinArgs(target))
@@ -168,7 +170,11 @@ export function registerNotes(program: Command, env: CliEnv): void {
         if (!(runtime.isStdinTTY ?? Boolean(process.stdin.isTTY))) {
           throw new ValidationError('Non-interactive mode requires --content <text> or piped stdin for `writr notes edit`.')
         }
-        const res = await runExternalEditorOnFile(doc.path)
+        const cfg = await readConfig(runtime)
+        const res = await runExternalEditorOnFile(doc.path, {
+          editorCmd: opts.editor,
+          configEditor: cfg.editor
+        })
         if (res.error) throw new Error(res.error)
         emit(
           env,

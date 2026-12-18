@@ -3,7 +3,7 @@ import path from 'node:path'
 import { resolveAppConfigDir, ValidationError } from '@writr/core'
 import type { CliRuntimeOptions } from './context.js'
 
-export const CONFIG_KEYS = ['ai.key', 'ai.model'] as const
+export const CONFIG_KEYS = ['ai.key', 'ai.model', 'editor'] as const
 export type ConfigKey = (typeof CONFIG_KEYS)[number]
 export type CliConfig = Partial<Record<ConfigKey, string>>
 

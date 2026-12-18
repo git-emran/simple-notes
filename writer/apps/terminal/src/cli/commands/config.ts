@@ -5,7 +5,7 @@ import { formatJson, formatTable } from '../formatters.js'
 
 export function registerConfig(program: Command, env: CliEnv): void {
   const { io, runtime } = env
-  const config = program.command('config').description('Read and write CLI settings (AI key and default model)')
+  const config = program.command('config').description('Read and write CLI settings (AI key, default model, and external editor)')
   const show = (key: string, value: string | undefined, reveal: boolean): string | null =>
     value === undefined ? null : key === 'ai.key' && !reveal ? maskSecret(value) : value
 

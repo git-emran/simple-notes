@@ -16,6 +16,7 @@ import {
   type WorkspaceSummary,
   type WritrContext
 } from '@writr/core'
+import { readConfig } from '../cli/config-store.js'
 import { CommandPalette, type PaletteCommand } from './components/CommandPalette.js'
 import { HelpOverlay } from './components/HelpOverlay.js'
 import { KanbanView } from './components/KanbanView.js'
@@ -36,9 +37,10 @@ export type ActiveTuiView = 'notes' | 'kanban' | 'workspaces' | 'search'
 interface WritrTuiAppProps {
   ctx: WritrContext
   initialBindings: KeybindingMap
+  configDir?: string
 }
 
-export const WritrTuiApp: React.FC<WritrTuiAppProps> = ({ ctx, initialBindings }) => {
+export const WritrTuiApp: React.FC<WritrTuiAppProps> = ({ ctx, initialBindings, configDir }) => {
   const { exit } = useApp()
   const { setRawMode } = useStdin()
   const size = useTerminalSize()
@@ -212,7 +214,8 @@ export const WritrTuiApp: React.FC<WritrTuiAppProps> = ({ ctx, initialBindings }
         if (process.stdout.isTTY) {
           process.stdout.write('\x1b[?25h\x1b[?1049l')
         }
-        const res = await runExternalEditorOnFile(filePath)
+        const cfg = await readConfig({ configDir })
+        const res = await runExternalEditorOnFile(filePath, { configEditor: cfg.editor })
         if (res.error) {
           notify(res.error)
         } else {
@@ -232,7 +235,7 @@ export const WritrTuiApp: React.FC<WritrTuiAppProps> = ({ ctx, initialBindings }
         await loadNoteContent(filePath)
       }
     },
-    [loadNoteContent, notify, refreshAll, setRawMode]
+    [configDir, loadNoteContent, notify, refreshAll, setRawMode]
   )
 
   const handleExportVaultSnapshot = useCallback(async () => {
@@ -613,7 +616,7 @@ export async function launchTui(options?: {
 
   enterAltScreen()
   try {
-    const instance = render(<WritrTuiApp ctx={ctx} initialBindings={bindings} />, {
+    const instance = render(<WritrTuiApp ctx={ctx} initialBindings={bindings} configDir={options?.configDir} />, {
       exitOnCtrlC: false
     })
     await instance.waitUntilExit()

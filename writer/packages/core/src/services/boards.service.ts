@@ -45,13 +45,12 @@ export class BoardsService {
   }
 
   /**
-   * Guarded read-modify-write. The document stamp is read before the state, and the write is rejected
-   * if another process changed the file in between; the whole operation is then retried on fresh state.
+   * Guarded read-modify-write. Holds the repository file lock across read, transform, and write when
+   * available, and falls back to stamp verification + backoff retry on external ConflictError.
    */
   private async transact<T>(fn: (state: KanbanState) => { next: KanbanState; result: T }): Promise<T> {
     const vaultRoot = this.getVaultRoot()
-    // In-process writers queue up; only genuine cross-process races reach the retry path.
-    return runExclusive(`board:${vaultRoot}`, async () => {
+    const run = async (): Promise<T> => {
       for (let attempt = 1; ; attempt++) {
         const stamp = await this.repo.getStamp?.(vaultRoot)
         const state = await this.repo.load(vaultRoot)
@@ -68,17 +67,26 @@ export class BoardsService {
         this.bus.emit('board:updated', { vaultRoot })
         return result
       }
-    })
+    }
+    // In-process writers queue up; when supported, a file lock serializes cross-process transactions.
+    return runExclusive(`board:${vaultRoot}`, () =>
+      this.repo.withLock ? this.repo.withLock(vaultRoot, run) : run()
+    )
   }
 
   async importLegacyState(legacyState: unknown): Promise<{ migrated: boolean; state: KanbanState }> {
     const vaultRoot = this.getVaultRoot()
-    if (await this.repo.exists(vaultRoot)) {
-      return { migrated: false, state: await this.repo.load(vaultRoot) }
+    const run = async (): Promise<{ migrated: boolean; state: KanbanState }> => {
+      if (await this.repo.exists(vaultRoot)) {
+        return { migrated: false, state: await this.repo.load(vaultRoot) }
+      }
+      const normalized = normalizeKanbanState(legacyState)
+      const saved = await this.repo.save(vaultRoot, normalized)
+      return { migrated: true, state: saved }
     }
-    const normalized = normalizeKanbanState(legacyState)
-    const saved = await this.repo.save(vaultRoot, normalized)
-    return { migrated: true, state: saved }
+    return runExclusive(`board:${vaultRoot}`, () =>
+      this.repo.withLock ? this.repo.withLock(vaultRoot, run) : run()
+    )
   }
 
   async listBoards(): Promise<{ activeWorkspaceId: string; workspaces: KanbanWorkspace[] }> {

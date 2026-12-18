@@ -176,18 +176,23 @@ test('config: set/get/list mask secrets, validate keys, unset', async () => {
     assert.equal((await sb.run(['config', 'set', 'bogus', 'x'])).code, EXIT_CODES.USAGE_OR_VALIDATION)
     await sb.json(['config', 'set', 'ai.key', 'sk-secret-1234567890'])
     await sb.json(['config', 'set', 'ai.model', 'm/free'])
+    await sb.json(['config', 'set', 'editor', 'nvim'])
 
     const masked = await sb.json<{ value: string }>(['config', 'get', 'ai.key'])
     assert.notEqual(masked.value, 'sk-secret-1234567890')
     assert.match(masked.value, /^sk-\.\.\.7890$/)
     assert.equal((await sb.json<{ value: string }>(['config', 'get', 'ai.key', '--reveal'])).value, 'sk-secret-1234567890')
     assert.equal((await sb.json<{ value: string }>(['config', 'get', 'ai.model'])).value, 'm/free')
+    assert.equal((await sb.json<{ value: string }>(['config', 'get', 'editor'])).value, 'nvim')
 
     const list = await sb.json<{ settings: Array<{ key: string; value: string | null }> }>(['config', 'list'])
     assert.equal(list.settings.find((s) => s.key === 'ai.key')?.value, masked.value)
+    assert.equal(list.settings.find((s) => s.key === 'editor')?.value, 'nvim')
 
     await sb.json(['config', 'unset', 'ai.key'])
     assert.equal((await sb.json<{ value: string | null }>(['config', 'get', 'ai.key'])).value, null)
+    await sb.json(['config', 'unset', 'editor'])
+    assert.equal((await sb.json<{ value: string | null }>(['config', 'get', 'editor'])).value, null)
   } finally {
     await sb.cleanup()
   }
@@ -372,4 +377,38 @@ test('version constant matches package.json (release.mjs keeps them in sync)', a
   const pkg = JSON.parse(await fs.readFile(fileURLToPath(new URL('../../package.json', import.meta.url)), 'utf8'))
   const { WRITR_VERSION } = await import('../src/version.js')
   assert.equal(WRITR_VERSION, pkg.version)
+})
+
+test('notes edit launches configured editor from config or --editor flag', async () => {
+  const sb = await sandbox()
+  try {
+    await sb.json(['notes', 'create', 'Draft', '--content', 'Initial\n'])
+    const scriptPath = path.join(sb.root, 'mock-nvim.mjs')
+    await fs.writeFile(
+      scriptPath,
+      [
+        "import fs from 'node:fs';",
+        'const file = process.argv[2];',
+        "fs.appendFileSync(file, `edited:${process.argv[3] ?? 'default'}\\n`, 'utf8');"
+      ].join('\n'),
+      'utf8'
+    )
+
+    await sb.json(['config', 'set', 'editor', `"${process.execPath}" "${scriptPath}"`])
+    const fromConfig = await sb.run(['notes', 'edit', 'Draft', '--json'], { isStdinTTY: true })
+    assert.equal(fromConfig.code, EXIT_CODES.OK)
+    assert.equal(JSON.parse(fromConfig.out).saved, true)
+
+    const fromFlag = await sb.run(
+      ['notes', 'edit', 'Draft', '--editor', `"${process.execPath}" "${scriptPath}"`, '--json'],
+      { isStdinTTY: true }
+    )
+    assert.equal(fromFlag.code, EXIT_CODES.OK)
+    assert.equal(JSON.parse(fromFlag.out).saved, true)
+
+    const shown = await sb.run(['notes', 'show', 'Draft'])
+    assert.match(shown.out, /Initial\nedited:/)
+  } finally {
+    await sb.cleanup()
+  }
 })

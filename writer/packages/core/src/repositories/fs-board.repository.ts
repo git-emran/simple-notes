@@ -2,7 +2,7 @@ import path from 'node:path'
 import { createDefaultKanbanState, KanbanState, normalizeKanbanState } from '../domain/board'
 import { KANBAN_FILE_NAME, WRITR_META_DIR_NAME } from '../domain/constants'
 import { BoardRepository, SaveOptions } from './contracts'
-import { getFileStamp, pathExists, readJsonSafe, writeJsonAtomic } from './fs-utils'
+import { getFileStamp, pathExists, readJsonSafe, withFileLock, writeJsonAtomic } from './fs-utils'
 
 export interface FsBoardRepositoryOptions {
   onWrite?: (targetPath: string) => void
@@ -30,6 +30,10 @@ export class FsBoardRepository implements BoardRepository {
 
   async getStamp(vaultRoot: string): Promise<number> {
     return getFileStamp(this.getFilePath(vaultRoot))
+  }
+
+  async withLock<T>(vaultRoot: string, fn: () => Promise<T>): Promise<T> {
+    return withFileLock(this.getFilePath(vaultRoot), fn)
   }
 
   async save(vaultRoot: string, state: KanbanState, options?: SaveOptions): Promise<KanbanState> {

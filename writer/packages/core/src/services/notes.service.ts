@@ -34,14 +34,14 @@ export class NotesService {
   }
 
   /**
-   * Guarded read-modify-write of the shared metadata document: the stamp is read before the state, the write
-   * is rejected if another process changed the file meanwhile, and the whole update is retried on fresh state.
+   * Guarded read-modify-write of the shared metadata document. Holds the repository file lock across
+   * read, transform, and write when available, and retries with backoff on external ConflictError.
    */
   private async updateMetadata(
     rootDir: string,
     update: (meta: VaultMetadataState) => VaultMetadataState
   ): Promise<VaultMetadataState> {
-    return runExclusive(`metadata:${rootDir}`, async () => {
+    const run = async (): Promise<VaultMetadataState> => {
       for (let attempt = 1; ; attempt++) {
         const stamp = await this.metadataRepo.getStamp?.(rootDir)
         const meta = await this.metadataRepo.load(rootDir)
@@ -60,7 +60,10 @@ export class NotesService {
           throw error
         }
       }
-    })
+    }
+    return runExclusive(`metadata:${rootDir}`, () =>
+      this.metadataRepo.withLock ? this.metadataRepo.withLock(rootDir, run) : run()
+    )
   }
 
   async listRootNotes(): Promise<NoteInfo[]> {
@@ -318,34 +321,39 @@ export class NotesService {
     pinned?: string[]
   }): Promise<{ migrated: boolean; state: VaultMetadataState }> {
     const rootDir = this.getRootDir()
-    if (await this.metadataRepo.exists(rootDir)) {
-      return { migrated: false, state: await this.metadataRepo.load(rootDir) }
-    }
-
-    const statuses: Record<string, NoteStatus> = {}
-    for (const [rawPath, status] of Object.entries(legacy.statuses ?? {})) {
-      if (isValidNoteStatus(status)) {
-        statuses[toVaultRelativeKey(rootDir, rawPath)] = status
+    const run = async (): Promise<{ migrated: boolean; state: VaultMetadataState }> => {
+      if (await this.metadataRepo.exists(rootDir)) {
+        return { migrated: false, state: await this.metadataRepo.load(rootDir) }
       }
-    }
 
-    const tags: Record<string, string> = {}
-    for (const [rawPath, tag] of Object.entries(legacy.tags ?? {})) {
-      if (typeof tag === 'string' && tag.trim()) {
-        tags[toVaultRelativeKey(rootDir, rawPath)] = tag.trim()
+      const statuses: Record<string, NoteStatus> = {}
+      for (const [rawPath, status] of Object.entries(legacy.statuses ?? {})) {
+        if (isValidNoteStatus(status)) {
+          statuses[toVaultRelativeKey(rootDir, rawPath)] = status
+        }
       }
-    }
 
-    const pinned = Array.from(
-      new Set((legacy.pinned ?? []).filter(Boolean).map((p) => toVaultRelativeKey(rootDir, p)))
+      const tags: Record<string, string> = {}
+      for (const [rawPath, tag] of Object.entries(legacy.tags ?? {})) {
+        if (typeof tag === 'string' && tag.trim()) {
+          tags[toVaultRelativeKey(rootDir, rawPath)] = tag.trim()
+        }
+      }
+
+      const pinned = Array.from(
+        new Set((legacy.pinned ?? []).filter(Boolean).map((p) => toVaultRelativeKey(rootDir, p)))
+      )
+
+      const state = await this.metadataRepo.save(rootDir, {
+        version: 1,
+        statuses,
+        tags,
+        pinned
+      })
+      return { migrated: true, state }
+    }
+    return runExclusive(`metadata:${rootDir}`, () =>
+      this.metadataRepo.withLock ? this.metadataRepo.withLock(rootDir, run) : run()
     )
-
-    const state = await this.metadataRepo.save(rootDir, {
-      version: 1,
-      statuses,
-      tags,
-      pinned
-    })
-    return { migrated: true, state }
   }
 }

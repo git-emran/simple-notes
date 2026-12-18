@@ -6,7 +6,7 @@ import {
   VaultMetadataState
 } from '../domain/metadata'
 import { MetadataRepository, SaveOptions } from './contracts'
-import { getFileStamp, pathExists, readJsonSafe, writeJsonAtomic } from './fs-utils'
+import { getFileStamp, pathExists, readJsonSafe, withFileLock, writeJsonAtomic } from './fs-utils'
 
 export interface FsMetadataRepositoryOptions {
   onWrite?: (targetPath: string) => void
@@ -34,6 +34,10 @@ export class FsMetadataRepository implements MetadataRepository {
 
   async getStamp(vaultRoot: string): Promise<number> {
     return getFileStamp(this.getFilePath(vaultRoot))
+  }
+
+  async withLock<T>(vaultRoot: string, fn: () => Promise<T>): Promise<T> {
+    return withFileLock(this.getFilePath(vaultRoot), fn)
   }
 
   async save(
