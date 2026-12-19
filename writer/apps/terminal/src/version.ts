@@ -1,1 +1,1 @@
-export const WRITR_VERSION = '3.3.0'
+export const WRITR_VERSION = '3.3.1'
