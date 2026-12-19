@@ -82,6 +82,13 @@ function wrapTextLines(rawLines: string[], maxWidth: number): string[] {
   return out
 }
 
+function statusColor(status: NoteStatus): string {
+  if (status === 'active') return 'green'
+  if (status === 'on hold') return 'yellow'
+  if (status === 'completed') return 'cyan'
+  return 'gray'
+}
+
 function renderMarkdownLine(line: string, index: number): React.ReactNode {
   if (/^#{1,6}\s+/.test(line)) {
     return (
@@ -93,14 +100,21 @@ function renderMarkdownLine(line: string, index: number): React.ReactNode {
   if (/^\s*[-*]\s+\[(x|X)\]\s+/.test(line)) {
     return (
       <Text key={index} color="green" wrap="truncate-end">
-        {line}
+        {line.replace(/[-*]\s+\[(x|X)\]/, '✓')}
       </Text>
     )
   }
   if (/^\s*[-*]\s+\[\s\]\s+/.test(line)) {
     return (
       <Text key={index} color="yellow" wrap="truncate-end">
-        {line}
+        {line.replace(/[-*]\s+\[\s\]/, '○')}
+      </Text>
+    )
+  }
+  if (/^\s*([-*_]){3,}\s*$/.test(line)) {
+    return (
+      <Text key={index} dimColor wrap="truncate-end">
+        {'─'.repeat(Math.min(line.length, 48))}
       </Text>
     )
   }
@@ -446,16 +460,18 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const metaBadge = `${activeStatus ? `[${activeStatus}] ` : ''}${activeTag ? `#${activeTag} ` : ''}`
   const rightHeaderText = `${metaBadge}${headerHints}`
   const maxTitleLen = Math.max(12, previewWidth - rightHeaderText.length - 4)
+  const sidebarRule = '─'.repeat(Math.max(8, sidebarWidth - 2))
+  const previewRule = '─'.repeat(Math.max(8, previewWidth - 2))
 
   return (
     <Box flexDirection="column" height={height} width={width}>
       {prompt && (
-        <Box paddingX={1} marginBottom={1}>
+        <Box borderStyle="round" borderColor={prompt.kind === 'confirm-delete' ? 'red' : 'yellow'} paddingX={1}>
           {prompt.kind === 'create' && (
-            <Text color="yellow">New note name: {prompt.value}_ (Enter save, Esc cancel)</Text>
+            <Text color="yellow">New note name: {prompt.value}▍ (Enter save, Esc cancel)</Text>
           )}
           {prompt.kind === 'rename' && (
-            <Text color="yellow">Rename to: {prompt.value}_ (Enter save, Esc cancel)</Text>
+            <Text color="yellow">Rename to: {prompt.value}▍ (Enter save, Esc cancel)</Text>
           )}
           {prompt.kind === 'confirm-delete' && (
             <Text color="red">
@@ -473,12 +489,13 @@ export const NotesView: React.FC<NotesViewProps> = ({
             paddingX={1}
             marginRight={showPreviewPane ? paneGap : 0}
           >
-            <Box justifyContent="space-between" marginBottom={1}>
+            <Box justifyContent="space-between">
               <Text bold color="cyan">
                 Notes ({rows.length})
               </Text>
               {isCompact && <Text dimColor>Tab: preview</Text>}
             </Box>
+            <Text dimColor>{sidebarRule}</Text>
             {visibleRows.length === 0 ? (
               <Text dimColor>Vault empty (n: new)</Text>
             ) : (
@@ -489,32 +506,35 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 const expanded = isFolder && expandedDirs.has(row.node.path)
                 const rel = toRelKey(row.node.path)
                 const status = !isFolder ? metadata.statuses[rel] : undefined
+                const pinned = !isFolder && metadata.pinned.includes(rel)
                 const indent = '  '.repeat(row.depth)
-                const prefix = isFolder ? (expanded ? '▾ ' : '▸ ') : '• '
-                const statusBadge = status
-                  ? ` [${NOTE_STATUS_VALUES.includes(status) ? status[0].toUpperCase() : ''}]`
-                  : ''
-                const label = `${indent}${prefix}${row.node.name}${statusBadge}`
-                const truncated = truncateLine(label, Math.max(10, sidebarWidth - 2))
+                const prefix = isFolder ? (expanded ? '▾ ' : '▸ ') : pinned ? '★ ' : '• '
+                const statusDot = status && !isCursor ? ` ${NOTE_STATUS_VALUES.includes(status) ? '●' : ''}` : ''
+                const label = `${indent}${prefix}${row.node.name}`
+                const truncated = truncateLine(label, Math.max(10, sidebarWidth - 2 - statusDot.length))
 
                 return (
-                  <Text
-                    key={row.node.path}
-                    wrap="truncate-end"
-                    color={
-                      isCursor
-                        ? 'black'
-                        : row.node.path === selectedPath
-                          ? 'cyan'
-                          : isFolder
-                            ? 'blue'
-                            : undefined
-                    }
-                    backgroundColor={isCursor ? 'cyan' : undefined}
-                    bold={isFolder || row.node.path === selectedPath}
-                  >
-                    {truncated}
-                  </Text>
+                  <Box key={row.node.path} justifyContent="space-between">
+                    <Text
+                      wrap="truncate-end"
+                      color={
+                        isCursor
+                          ? 'black'
+                          : row.node.path === selectedPath
+                            ? 'cyan'
+                            : isFolder
+                              ? 'blue'
+                              : undefined
+                      }
+                      backgroundColor={isCursor ? 'cyan' : undefined}
+                      bold={isFolder || row.node.path === selectedPath}
+                    >
+                      {truncated}
+                    </Text>
+                    {status && !isCursor && NOTE_STATUS_VALUES.includes(status) && (
+                      <Text color={statusColor(status)}>●</Text>
+                    )}
+                  </Box>
                 )
               })
             )}
@@ -523,7 +543,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
         {showPreviewPane && (
           <Box flexDirection="column" width={previewWidth} paddingX={1}>
-            <Box justifyContent="space-between" marginBottom={1}>
+            <Box justifyContent="space-between">
               <Text bold color="white" wrap="truncate-end">
                 {truncateLine(
                   selectedPath ? toRelKey(selectedPath) : 'No note selected',
@@ -534,6 +554,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 {rightHeaderText}
               </Text>
             </Box>
+            <Text dimColor>{previewRule}</Text>
             <Box flexDirection="column">
               {!selectedPath ? (
                 <Text dimColor>Select a note with j/k and Enter, or press n to create one.</Text>

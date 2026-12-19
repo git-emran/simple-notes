@@ -412,3 +412,218 @@ test('notes edit launches configured editor from config or --editor flag', async
     await sb.cleanup()
   }
 })
+
+test('CLI UX: --json errors include numeric exit code, typo suggestions, --vault=, and unknown flags exit 2', async () => {
+  const sb = await sandbox()
+  try {
+    const unknown = await sb.run(['--bogus'])
+    assert.equal(unknown.code, EXIT_CODES.USAGE_OR_VALIDATION)
+    assert.match(unknown.err, /unknown option/)
+
+    const unknownJson = await sb.run(['--bogus', '--json'])
+    assert.equal(unknownJson.code, EXIT_CODES.USAGE_OR_VALIDATION)
+    assert.deepEqual(JSON.parse(unknownJson.err).code, EXIT_CODES.USAGE_OR_VALIDATION)
+    assert.match(JSON.parse(unknownJson.err).error, /unknown option/)
+
+    const missingJson = await sb.run(['notes', 'show', 'DoesNotExist', '--json'])
+    assert.equal(missingJson.code, EXIT_CODES.NOT_FOUND)
+    assert.equal(JSON.parse(missingJson.err).code, EXIT_CODES.NOT_FOUND)
+
+    const typo = await sb.run(['notez'])
+    assert.equal(typo.code, EXIT_CODES.USAGE_OR_VALIDATION)
+    assert.match(typo.err, /Did you mean/i)
+
+    // --vault=<path> works without error
+    const withEq = await sb.run([`--vault=${sb.vault}`, 'workspace', 'current'])
+    assert.equal(withEq.code, EXIT_CODES.OK)
+    assert.equal(withEq.out.trim(), sb.vault)
+
+    // -v after -- is treated as a literal argument, not hijacked as top-level --version
+    const subVersion = await sb.run(['notes', 'show', '--', '-v'])
+    assert.equal(subVersion.code, EXIT_CODES.NOT_FOUND)
+    assert.notEqual(subVersion.out.trim(), '3.3.0')
+  } finally {
+    await sb.cleanup()
+  }
+})
+
+test('CLI filters and validation: notes list, search --limit, status/priority/position, boards delete confirmation', async () => {
+  const sb = await sandbox()
+  try {
+    await sb.json(['notes', 'create', 'One', '--content', 'alpha beta match'])
+    await sb.json(['notes', 'create', 'Two', '--content', 'alpha gamma match'])
+    await sb.json(['notes', 'status', 'One', 'active'])
+    await sb.json(['notes', 'tag', 'One', 'core'])
+    await sb.json(['notes', 'pin', 'One'])
+
+    const active = await sb.json<Array<{ relativePath: string }>>(['notes', 'list', '--status', 'active'])
+    assert.deepEqual(active.map((n) => n.relativePath), ['One.md'])
+
+    const tagged = await sb.json<Array<{ relativePath: string }>>(['notes', 'list', '--tag', 'core'])
+    assert.deepEqual(tagged.map((n) => n.relativePath), ['One.md'])
+
+    const pinned = await sb.json<Array<{ relativePath: string }>>(['notes', 'list', '--pinned'])
+    assert.deepEqual(pinned.map((n) => n.relativePath), ['One.md'])
+
+    const limited = await sb.json<Array<{ relativePath: string }>>(['notes', 'search', 'alpha', '--limit', '1'])
+    assert.equal(limited.length, 1)
+    assert.equal((await sb.run(['notes', 'search', 'alpha', '--limit', '0'])).code, EXIT_CODES.USAGE_OR_VALIDATION)
+    assert.equal((await sb.run(['notes', 'search', 'alpha', '--limit', 'abc'])).code, EXIT_CODES.USAGE_OR_VALIDATION)
+
+    assert.equal((await sb.run(['notes', 'status', 'One', 'bogus'])).code, EXIT_CODES.USAGE_OR_VALIDATION)
+
+    const task = await sb.json<{ card: { id: string } }>(['tasks', 'create', 'Check', '-p', 'high'])
+    assert.equal((await sb.run(['tasks', 'create', 'Bad', '-p', 'urgent'])).code, EXIT_CODES.USAGE_OR_VALIDATION)
+    assert.equal((await sb.run(['tasks', 'move', task.card.id, '-c', 'done', '--position', '-1'])).code, EXIT_CODES.USAGE_OR_VALIDATION)
+    assert.equal((await sb.run(['tasks', 'move', task.card.id, '-c', 'done', '--position', 'abc'])).code, EXIT_CODES.USAGE_OR_VALIDATION)
+
+    const board = await sb.json<{ id: string }>(['boards', 'create', 'Temp'])
+    assert.equal((await sb.run(['boards', 'delete', board.id], { isStdinTTY: false })).code, EXIT_CODES.USAGE_OR_VALIDATION)
+    assert.equal((await sb.run(['boards', 'delete', board.id, '--yes'])).code, EXIT_CODES.OK)
+  } finally {
+    await sb.cleanup()
+  }
+})
+
+test('CLI theme: ANSI-aware formatting, relative timestamps, and --no-color override', async () => {
+  const { createTheme, shouldUseColor, stripAnsi, visibleLength } = await import('../src/cli/theme.js')
+  const { formatTable, formatTimestamp } = await import('../src/cli/formatters.js')
+
+  const savedForce = process.env.FORCE_COLOR
+  const savedNoColor = process.env.NO_COLOR
+  const savedTerm = process.env.TERM
+  try {
+    delete process.env.FORCE_COLOR
+    delete process.env.NO_COLOR
+    delete process.env.TERM
+    assert.equal(shouldUseColor(true), true)
+    assert.equal(shouldUseColor(false), false)
+    assert.equal(shouldUseColor(true, true), false)
+    process.env.NO_COLOR = '1'
+    assert.equal(shouldUseColor(true), false)
+    process.env.FORCE_COLOR = '1'
+    assert.equal(shouldUseColor(false), true)
+    assert.equal(shouldUseColor(true, true), false)
+  } finally {
+    if (savedForce === undefined) delete process.env.FORCE_COLOR
+    else process.env.FORCE_COLOR = savedForce
+    if (savedNoColor === undefined) delete process.env.NO_COLOR
+    else process.env.NO_COLOR = savedNoColor
+    if (savedTerm === undefined) delete process.env.TERM
+    else process.env.TERM = savedTerm
+  }
+
+  const theme = createTheme(true)
+  const colored = formatTable(
+    ['NAME', 'STATUS'],
+    [[theme.path('alpha.md'), theme.status('active')]],
+    { theme }
+  )
+  const lines = colored.split('\n').map(stripAnsi)
+  assert.equal(visibleLength(colored.split('\n')[1]), lines[1].length)
+  assert.match(lines[1], /^─+ {2}─+$/)
+  assert.equal(lines[2].startsWith('alpha.md  active'), true)
+
+  const now = Date.parse('2026-12-19T12:00:00Z')
+  assert.equal(formatTimestamp(now - 10_000, { relative: true, now }), 'just now')
+  assert.equal(formatTimestamp(now - 5 * 60_000, { relative: true, now }), '5m ago')
+  assert.equal(formatTimestamp(now - 2 * 3600_000, { relative: true, now }), '2h ago')
+  assert.equal(formatTimestamp(now - 3 * 86400_000, { relative: true, now }), '3d ago')
+
+  // --no-color strips ANSI even when io.isTTY is true
+  const sb = await sandbox()
+  try {
+    await sb.json(['notes', 'create', 'Plain', '--content', '# Heading\nbody'])
+    const out: string[] = []
+    const code = await runCli(['--no-color', 'notes', 'show', 'Plain'], {
+      configDir: sb.configDir,
+      defaultRootDir: sb.vault,
+      io: { stdout: (t) => out.push(t), stderr: () => {}, isTTY: true }
+    })
+    assert.equal(code, EXIT_CODES.OK)
+    assert.equal(stripAnsi(out.join('\n')), out.join('\n'))
+  } finally {
+    await sb.cleanup()
+  }
+})
+
+test('completion scripts skip value flags, include choice values, and scope fish subcommands', async () => {
+  const sb = await sandbox()
+  try {
+    const bash = (await sb.run(['completion', 'bash'])).out
+    assert.match(bash, /skip=1/)
+    assert.match(bash, /-p\|--priority\) opts="low medium high"/)
+    assert.match(bash, /"notes list"\|[^)]*\) opts="[^"]*--status/)
+
+    const fish = (await sb.run(['completion', 'fish'])).out
+    assert.match(fish, /__fish_seen_subcommand_from notes note; and not __fish_seen_subcommand_from/)
+    assert.match(fish, /__fish_seen_subcommand_from notes note; and __fish_seen_subcommand_from list ls/)
+    assert.match(fish, /-r -a 'low medium high'/)
+
+    const ps = (await sb.run(['completion', 'powershell'])).out
+    assert.match(ps, /\$valueFlags = @\(/)
+    assert.match(ps, /\$optChoices = @\{/)
+  } finally {
+    await sb.cleanup()
+  }
+})
+
+test('ai chat: non-TTY guard, context formatting, and slash commands (/help, /note, /model, /save, /append, /history, /clear, /exit)', async () => {
+  const { createWritrContext } = await import('@writr/core')
+  const { formatChatContext, handleSlashCommand } = await import('../src/cli/ai-chat.js')
+  const { makeEnv } = await import('../src/cli/context.js')
+  const sb = await sandbox()
+  try {
+    const nonTty = await sb.run(['ai', 'chat'], { isStdinTTY: false })
+    assert.equal(nonTty.code, EXIT_CODES.USAGE_OR_VALIDATION)
+    assert.match(nonTty.err, /requires a TTY/i)
+
+    await sb.json(['notes', 'create', 'ContextNote', '--content', 'Initial note body'])
+    const openVault = async <T,>(fn: (ctx: Awaited<ReturnType<typeof createWritrContext>>) => Promise<T>) => {
+      const ctx = await createWritrContext({ configDir: sb.configDir, defaultRootDir: sb.vault, enableWatcher: false })
+      try {
+        return await fn(ctx)
+      } finally {
+        ctx.close()
+      }
+    }
+    const env = makeEnv({ configDir: sb.configDir, defaultRootDir: sb.vault, io: { stdout: () => {}, stderr: () => {}, isTTY: false } })
+    const state: import('../src/cli/ai-chat.js').ChatState = {
+      model: 'acme/a:free',
+      systemPrompt: 'Be concise.',
+      note: null,
+      history: [],
+      lastAssistantReply: null
+    }
+
+    assert.match((await handleSlashCommand('/help', state, env, openVault)).output ?? '', /\/save/)
+    assert.match((await handleSlashCommand('/model acme/b:free', state, env, openVault)).output ?? '', /acme\/b:free/)
+    assert.equal(state.model, 'acme/b:free')
+
+    assert.match((await handleSlashCommand('/note ContextNote', state, env, openVault)).output ?? '', /ContextNote\.md/)
+    assert.equal(state.note?.relativePath, 'ContextNote.md')
+
+    state.history.push({ role: 'user', text: 'Summarize' }, { role: 'assistant', text: 'Short summary' })
+    state.lastAssistantReply = 'Short summary'
+
+    const formatted = formatChatContext(state)
+    assert.match(formatted, /Be concise\./)
+    assert.match(formatted, /Initial note body/)
+    assert.match(formatted, /User: Summarize/)
+    assert.match(formatted, /Assistant: Short summary/)
+
+    assert.match((await handleSlashCommand('/history', state, env, openVault)).output ?? '', /1 prompt, 1 reply/)
+    assert.match((await handleSlashCommand('/save Summary Note', state, env, openVault)).output ?? '', /Summary Note\.md/)
+    assert.match((await handleSlashCommand('/append', state, env, openVault)).output ?? '', /Appended/)
+    assert.equal((await sb.run(['notes', 'show', 'ContextNote'])).out, 'Initial note body\nShort summary\n')
+
+    assert.match((await handleSlashCommand('/clear', state, env, openVault)).output ?? '', /cleared/)
+    assert.equal(state.history.length, 0)
+    assert.equal(state.lastAssistantReply, null)
+
+    assert.match((await handleSlashCommand('/nope', state, env, openVault)).output ?? '', /Unknown command/)
+    assert.equal((await handleSlashCommand('/exit', state, env, openVault)).exit, true)
+  } finally {
+    await sb.cleanup()
+  }
+})

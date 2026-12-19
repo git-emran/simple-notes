@@ -1,14 +1,16 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import type { Command } from '@commander-js/extra-typings'
+import { Argument, type Command } from '@commander-js/extra-typings'
 import {
   ensurePathWithinRoot,
   flattenFileNodes,
   getTitleFromFileName,
+  NOTE_STATUS_VALUES,
   NotFoundError,
   ValidationError,
   type FileNode,
   type NoteStatus,
+  type VaultMetadataState,
   type WritrContext
 } from '@writr/core'
 import { runExternalEditorOnFile } from '../../tui/editor.js'
@@ -17,9 +19,11 @@ import { emit, withContext, type CliEnv } from '../context.js'
 import { formatJson, formatTable, formatTimestamp } from '../formatters.js'
 import { confirmAction } from '../prompt.js'
 import { resolveBodyInput } from '../stdin.js'
+import type { Theme } from '../theme.js'
 
 const joinArgs = (parts: string[] | undefined): string => (parts ?? []).join(' ').trim()
 const toSlash = (value: string): string => value.replace(/\\/g, '/')
+const VALID_STATUS_CHOICES = [...NOTE_STATUS_VALUES, 'clear'] as const
 
 /** Resolves a note (title / relative path / absolute path) or an existing folder inside the vault. */
 async function resolveTarget(
@@ -36,27 +40,52 @@ async function resolveTarget(
   return { abs: await ctx.notesService.resolveNotePath(input), isDir: false }
 }
 
-function renderTree(nodes: FileNode[], prefix = ''): string[] {
+function renderTree(
+  nodes: FileNode[],
+  rootDir: string,
+  meta: VaultMetadataState,
+  theme: Theme,
+  prefix = ''
+): string[] {
+  const styled = theme.enabled
   return nodes.flatMap((node, i) => {
     const last = i === nodes.length - 1
-    const line = `${prefix}${last ? '`-- ' : '|-- '}${node.name}${node.children ? '/' : ''}`
-    return [line, ...renderTree(node.children ?? [], `${prefix}${last ? '    ' : '|   '}`)]
+    const branch = styled ? theme.dim(last ? '└── ' : '├── ') : last ? '`-- ' : '|-- '
+    const nextPrefix = prefix + (styled ? theme.dim(last ? '    ' : '│   ') : last ? '    ' : '|   ')
+
+    if (node.children) {
+      const label = styled ? theme.bold(theme.blue(`${node.name}/`)) : `${node.name}/`
+      return [`${prefix}${branch}${label}`, ...renderTree(node.children, rootDir, meta, theme, nextPrefix)]
+    }
+
+    const rel = toSlash(path.relative(rootDir, node.path))
+    const badges: string[] = []
+    if (styled) {
+      if (meta.pinned.includes(rel)) badges.push(theme.yellow('★'))
+      if (meta.statuses[rel]) badges.push(theme.status(meta.statuses[rel]))
+      if (meta.tags[rel]) badges.push(theme.tag(meta.tags[rel]))
+    }
+    const suffix = badges.length > 0 ? `  ${badges.join(' ')}` : ''
+    return [`${prefix}${branch}${node.name}${suffix}`]
   })
 }
 
 export function registerNotes(program: Command, env: CliEnv): void {
-  const { io, runtime } = env
+  const { io, runtime, theme } = env
   const notes = program.command('notes').alias('note').description('Manage Markdown notes in the active vault')
 
   notes
     .command('list')
     .alias('ls')
     .description('List notes in the active workspace')
-    .action(async (_o, cmd) =>
+    .option('--status <status>', `filter by status (${NOTE_STATUS_VALUES.join(', ')})`)
+    .option('--tag <tag>', 'filter by tag')
+    .option('--pinned', 'show only pinned notes')
+    .action(async (opts, cmd) =>
       withContext(cmd, env, async (ctx, g) => {
         const rootDir = ctx.notesService.getRootDir()
         const [tree, meta] = await Promise.all([ctx.notesService.getFileTree(), ctx.notesService.getMetadata()])
-        const items = flattenFileNodes(tree).map((file) => {
+        let items = flattenFileNodes(tree).map((file) => {
           const rel = toSlash(path.relative(rootDir, file.path))
           return {
             title: getTitleFromFileName(file.name),
@@ -68,12 +97,34 @@ export function registerNotes(program: Command, env: CliEnv): void {
             pinned: meta.pinned.includes(rel)
           }
         })
+        if (opts.status) {
+          const needle = opts.status.toLowerCase()
+          items = items.filter((i) => i.status?.toLowerCase() === needle)
+        }
+        if (opts.tag) {
+          const needle = opts.tag.toLowerCase()
+          items = items.filter((i) => i.tag?.toLowerCase() === needle)
+        }
+        if (opts.pinned) {
+          items = items.filter((i) => i.pinned)
+        }
         if (g.json) return io.stdout(formatJson(items))
-        if (items.length === 0) return io.stdout(`No notes found in ${rootDir}`)
+        if (items.length === 0) return io.stdout(theme.dim(`No notes found in ${rootDir}`))
         io.stdout(
           formatTable(
             ['NOTE', 'STATUS', 'TAG', 'UPDATED'],
-            items.map((i) => [i.relativePath, i.status ?? '-', i.tag ?? '-', formatTimestamp(i.lastEditTime ?? undefined)])
+            items.map((i) => {
+              const pin = i.pinned && theme.enabled ? `${theme.yellow('★')} ` : ''
+              const noteCell = theme.enabled ? `${pin}${theme.path(i.relativePath)}` : i.relativePath
+              const updated = formatTimestamp(i.lastEditTime ?? undefined, { relative: theme.enabled })
+              return [
+                noteCell,
+                theme.status(i.status),
+                theme.tag(i.tag ?? ''),
+                theme.dim(updated)
+              ]
+            }),
+            { theme }
           )
         )
       })
@@ -84,9 +135,11 @@ export function registerNotes(program: Command, env: CliEnv): void {
     .description('Show the vault as a folder tree')
     .action(async (_o, cmd) =>
       withContext(cmd, env, async (ctx, g) => {
-        const tree = await ctx.notesService.getFileTree()
+        const rootDir = ctx.notesService.getRootDir()
+        const [tree, meta] = await Promise.all([ctx.notesService.getFileTree(), ctx.notesService.getMetadata()])
         if (g.json) return io.stdout(formatJson(tree))
-        io.stdout([ctx.notesService.getRootDir(), ...renderTree(tree)].join('\n'))
+        const header = theme.enabled ? theme.heading(rootDir) : rootDir
+        io.stdout([header, ...renderTree(tree, rootDir, meta, theme)].join('\n'))
       })
     )
 
@@ -104,7 +157,12 @@ export function registerNotes(program: Command, env: CliEnv): void {
         const body = await resolveBodyInput(runtime, opts)
         const content = body ?? (name ? `# ${name}\n\n` : '')
         const created = await ctx.notesService.createNote({ parentDir: opts.dir, name, content })
-        emit(env, g, created, `Created ${created.relativePath} (${created.path})`)
+        emit(
+          env,
+          g,
+          created,
+          theme.ok(`Created ${theme.path(created.relativePath)} ${theme.dim(`(${created.path})`)}`)
+        )
       })
     )
 
@@ -125,14 +183,14 @@ export function registerNotes(program: Command, env: CliEnv): void {
         }
         if (g.json) return io.stdout(formatJson(payload))
         if (!io.isTTY) return io.stdout(doc.content)
-        const head = [
-          `# ${doc.relativePath}`,
-          payload.status ? `status=${payload.status}` : null,
-          payload.tag ? `tag=${payload.tag}` : null
-        ]
-          .filter(Boolean)
-          .join('  ')
-        io.stdout(`${head}\n${'-'.repeat(40)}\n${doc.content}`)
+        const badges = [
+          payload.pinned ? theme.yellow('★ pinned') : null,
+          payload.status ? theme.status(payload.status) : null,
+          payload.tag ? theme.tag(payload.tag) : null
+        ].filter(Boolean)
+        const head = [theme.heading(doc.relativePath), ...badges].join('  ')
+        const width = Math.max(40, Math.min(72, (process.stdout.columns ?? 60) - 2))
+        io.stdout(`${head}\n${theme.rule(width)}\n${theme.renderMarkdown(doc.content)}`)
       })
     )
 
@@ -164,7 +222,12 @@ export function registerNotes(program: Command, env: CliEnv): void {
             content: next,
             expectedMtimeMs: doc.lastEditTime
           })
-          return emit(env, g, { path: saved.path, lastEditTime: saved.lastEditTime, updated: true }, `Updated ${doc.relativePath}`)
+          return emit(
+            env,
+            g,
+            { path: saved.path, lastEditTime: saved.lastEditTime, updated: true },
+            theme.ok(`Updated ${theme.path(doc.relativePath)}`)
+          )
         }
 
         if (!(runtime.isStdinTTY ?? Boolean(process.stdin.isTTY))) {
@@ -180,7 +243,9 @@ export function registerNotes(program: Command, env: CliEnv): void {
           env,
           g,
           { path: doc.path, saved: res.saved, unchanged: res.unchanged },
-          res.unchanged ? `No changes made to ${doc.relativePath}` : `Saved ${doc.relativePath}`
+          res.unchanged
+            ? theme.dim(`No changes made to ${doc.relativePath}`)
+            : theme.ok(`Saved ${theme.path(doc.relativePath)}`)
         )
       })
     )
@@ -204,7 +269,12 @@ export function registerNotes(program: Command, env: CliEnv): void {
           content: `${doc.content}${separator}${addition}`,
           expectedMtimeMs: doc.lastEditTime
         })
-        emit(env, g, { path: saved.path, lastEditTime: saved.lastEditTime, appended: true }, `Appended to ${doc.relativePath}`)
+        emit(
+          env,
+          g,
+          { path: saved.path, lastEditTime: saved.lastEditTime, appended: true },
+          theme.ok(`Appended to ${theme.path(doc.relativePath)}`)
+        )
       })
     )
 
@@ -227,7 +297,9 @@ export function registerNotes(program: Command, env: CliEnv): void {
           env,
           g,
           { deleted: true, target: name, path: resolved.abs, permanent },
-          permanent ? `Deleted ${name}` : `Deleted ${name} (moved to .writr/trash)`
+          permanent
+            ? theme.ok(`Deleted ${name}`)
+            : theme.ok(`Deleted ${name} ${theme.dim('(moved to .writr/trash)')}`)
         )
       })
     )
@@ -254,7 +326,12 @@ export function registerNotes(program: Command, env: CliEnv): void {
         if (!moved) throw new NotFoundError(`Note "${source}"`)
         const from = toSlash(path.relative(root, src.abs))
         const to = toSlash(path.relative(root, dest))
-        emit(env, g, { moved: true, from, to, path: dest }, `Moved ${from} -> ${to}`)
+        emit(
+          env,
+          g,
+          { moved: true, from, to, path: dest },
+          theme.ok(`Moved ${from} ${theme.dim('->')} ${theme.path(to)}`)
+        )
       })
     )
 
@@ -266,7 +343,12 @@ export function registerNotes(program: Command, env: CliEnv): void {
     .action(async (target, _o, cmd) =>
       withContext(cmd, env, async (ctx, g) => {
         const doc = await ctx.notesService.duplicateNote(joinArgs(target))
-        emit(env, g, doc, `Created ${doc.relativePath} (${doc.path})`)
+        emit(
+          env,
+          g,
+          doc,
+          theme.ok(`Created ${theme.path(doc.relativePath)} ${theme.dim(`(${doc.path})`)}`)
+        )
       })
     )
 
@@ -279,7 +361,8 @@ export function registerNotes(program: Command, env: CliEnv): void {
         const root = ctx.notesService.getRootDir()
         const abs = ensurePathWithinRoot(root, joinArgs(folder), { allowRoot: false })
         if (!(await ctx.notesService.ensureDirectory(abs))) throw new Error(`Could not create folder ${abs}`)
-        emit(env, g, { created: true, path: abs }, `Created folder ${toSlash(path.relative(root, abs))}`)
+        const rel = toSlash(path.relative(root, abs))
+        emit(env, g, { created: true, path: abs }, theme.ok(`Created folder ${theme.blue(rel)}`))
       })
     )
 
@@ -296,7 +379,12 @@ export function registerNotes(program: Command, env: CliEnv): void {
           const doc = await ctx.notesService.getNote(joinArgs(target))
           const meta = await ctx.notesService.toggleNotePin(doc.path, pinned)
           const isPinned = meta.pinned.includes(doc.relativePath)
-          emit(env, g, { path: doc.relativePath, pinned: isPinned }, `${isPinned ? 'Pinned' : 'Unpinned'} ${doc.relativePath}`)
+          emit(
+            env,
+            g,
+            { path: doc.relativePath, pinned: isPinned },
+            theme.ok(`${isPinned ? 'Pinned' : 'Unpinned'} ${theme.path(doc.relativePath)}`)
+          )
         })
       )
   }
@@ -312,7 +400,12 @@ export function registerNotes(program: Command, env: CliEnv): void {
         const parent = opts.dir ? ensurePathWithinRoot(root, opts.dir) : undefined
         const created = await ctx.notesService.createCanvas(parent, joinArgs(name) || undefined)
         const rel = toSlash(path.relative(root, created))
-        emit(env, g, { path: created, relativePath: rel }, `Created ${rel} (${created})`)
+        emit(
+          env,
+          g,
+          { path: created, relativePath: rel },
+          theme.ok(`Created ${theme.path(rel)} ${theme.dim(`(${created})`)}`)
+        )
       })
     )
 
@@ -322,19 +415,33 @@ export function registerNotes(program: Command, env: CliEnv): void {
     .argument('[query...]')
     .option('--status <status>', 'filter by status')
     .option('--tag <tag>', 'filter by tag')
+    .option('-n, --limit <n>', 'maximum number of results')
     .action(async (queryParts, opts, cmd) =>
       withContext(cmd, env, async (ctx, g) => {
         const query = joinArgs(queryParts)
         if (!query && !opts.status && !opts.tag) {
-          throw new ValidationError('Usage: writr notes search <query> [--status ...] [--tag ...]')
+          throw new ValidationError('Usage: writr notes search <query> [--status ...] [--tag ...] [--limit <n>]')
         }
-        const matches = await ctx.searchService.searchNotes({ query, status: opts.status, tag: opts.tag })
+        let limit: number | undefined
+        if (opts.limit !== undefined) {
+          const parsed = Number.parseInt(opts.limit, 10)
+          if (!Number.isFinite(parsed) || parsed <= 0 || String(parsed) !== opts.limit.trim()) {
+            throw new ValidationError(`Invalid --limit value "${opts.limit}". Expected a positive integer.`)
+          }
+          limit = parsed
+        }
+        const matches = await ctx.searchService.searchNotes({ query, status: opts.status, tag: opts.tag, limit })
         if (g.json) return io.stdout(formatJson(matches))
-        if (matches.length === 0) return io.stdout('No matching notes.')
+        if (matches.length === 0) return io.stdout(theme.dim('No matching notes.'))
         io.stdout(
           formatTable(
             ['NOTE', 'LINE', 'MATCH'],
-            matches.map((m) => [m.relativePath, m.lineNumber ? String(m.lineNumber) : '-', m.snippet ?? m.firstLine ?? '-'])
+            matches.map((m) => [
+              theme.path(m.relativePath),
+              theme.dim(m.lineNumber ? String(m.lineNumber) : '-'),
+              theme.highlightMatch(m.snippet ?? m.firstLine ?? '-', query)
+            ]),
+            { theme, align: ['left', 'right', 'left'] }
           )
         )
       })
@@ -346,7 +453,12 @@ export function registerNotes(program: Command, env: CliEnv): void {
     .action(async (_o, cmd) =>
       withContext(cmd, env, async (ctx, g) => {
         const doc = await ctx.notesService.createDailyNote()
-        emit(env, g, doc, `${doc.relativePath} (${doc.path})`)
+        emit(
+          env,
+          g,
+          doc,
+          theme.ok(`${theme.path(doc.relativePath)} ${theme.dim(`(${doc.path})`)}`)
+        )
       })
     )
 
@@ -354,18 +466,23 @@ export function registerNotes(program: Command, env: CliEnv): void {
     .command('status')
     .description('Get or set a note status (active, "on hold", completed, dropped, clear)')
     .argument('<note>')
-    .argument('[status]')
+    .addArgument(new Argument('[status]', 'new status').choices([...VALID_STATUS_CHOICES]))
     .action(async (target, value, _o, cmd) =>
       withContext(cmd, env, async (ctx, g) => {
         const doc = await ctx.notesService.getNote(target)
         if (!value) {
           const meta = await ctx.notesService.getMetadata()
           const current = meta.statuses[doc.relativePath] ?? null
-          return emit(env, g, { path: doc.relativePath, status: current }, current ?? 'none')
+          return emit(env, g, { path: doc.relativePath, status: current }, current ? theme.status(current) : 'none')
         }
         const meta = await ctx.notesService.setNoteStatus(doc.path, value === 'clear' ? '' : (value as NoteStatus))
         const updated = meta.statuses[doc.relativePath] ?? null
-        emit(env, g, { path: doc.relativePath, status: updated }, `Status for ${doc.relativePath}: ${updated ?? 'cleared'}`)
+        emit(
+          env,
+          g,
+          { path: doc.relativePath, status: updated },
+          theme.ok(`Status for ${theme.path(doc.relativePath)}: ${updated ? theme.status(updated) : theme.dim('cleared')}`)
+        )
       })
     )
 
@@ -381,11 +498,16 @@ export function registerNotes(program: Command, env: CliEnv): void {
         if (!value) {
           const meta = await ctx.notesService.getMetadata()
           const current = meta.tags[doc.relativePath] ?? null
-          return emit(env, g, { path: doc.relativePath, tag: current }, current ?? 'none')
+          return emit(env, g, { path: doc.relativePath, tag: current }, current ? theme.tag(current) : 'none')
         }
         const meta = await ctx.notesService.setNoteTag(doc.path, value === 'clear' ? null : value)
         const updated = meta.tags[doc.relativePath] ?? null
-        emit(env, g, { path: doc.relativePath, tag: updated }, `Tag for ${doc.relativePath}: ${updated ?? 'cleared'}`)
+        emit(
+          env,
+          g,
+          { path: doc.relativePath, tag: updated },
+          theme.ok(`Tag for ${theme.path(doc.relativePath)}: ${updated ? theme.tag(updated) : theme.dim('cleared')}`)
+        )
       })
     )
 }

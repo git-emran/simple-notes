@@ -77,7 +77,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
   const boxWidth = Math.max(40, Math.min(72, maxWidth - 4))
   const listHeight = Math.max(4, Math.min(10, maxHeight - 7))
-  const visible = filtered.slice(0, listHeight)
+  const windowStart = Math.max(
+    0,
+    Math.min(clampedIdx - Math.floor(listHeight / 2), Math.max(0, filtered.length - listHeight))
+  )
+  const visible = filtered.slice(windowStart, windowStart + listHeight)
   const innerWidth = Math.max(20, boxWidth - 4)
   const visibleQuery =
     query.length > innerWidth - 4 ? query.slice(-(innerWidth - 4)) : query
@@ -94,21 +98,23 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     >
       <Box justifyContent="space-between">
         <Text bold color="cyan">
-          Command Palette
+          ◆ Command Palette
         </Text>
-        <Text dimColor>Esc to close</Text>
+        <Text dimColor>
+          {filtered.length > 0 ? `${clampedIdx + 1}/${filtered.length} · ` : ''}Esc to close
+        </Text>
       </Box>
       <Box>
-        <Text color="yellow">&gt; </Text>
+        <Text color="yellow">› </Text>
         <Text>{visibleQuery}</Text>
-        <Text color="cyan">_</Text>
+        <Text color="cyan">▍</Text>
       </Box>
       <Box flexDirection="column" height={listHeight} marginTop={1}>
         {visible.length === 0 ? (
           <Text dimColor>No matching commands</Text>
         ) : (
           visible.map((cmd, idx) => {
-            const active = idx === clampedIdx
+            const active = windowStart + idx === clampedIdx
             const shortcutStr = cmd.shortcut ? ` ${cmd.shortcut}` : ''
             const maxLabelLen = Math.max(10, innerWidth - shortcutStr.length)
             const rawLabel = `${active ? '▸ ' : '  '}[${cmd.category}] ${cmd.label}`

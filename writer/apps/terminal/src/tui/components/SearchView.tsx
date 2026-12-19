@@ -86,23 +86,26 @@ export const SearchView: React.FC<SearchViewProps> = ({
     { isActive: isFocused }
   )
 
-  const maxResults = Math.max(4, height - 7)
+  const maxResults = Math.max(4, height - 9)
   const visible = matches.slice(0, maxResults)
 
   return (
-    <Box flexDirection="column" height={height} width={width} borderStyle="single" borderColor="gray" paddingX={1}>
+    <Box flexDirection="column" height={height} width={width} borderStyle="round" borderColor="gray" paddingX={1}>
       <Box justifyContent="space-between">
         <Text bold color="cyan">
-          Search Notes
+          ◆ Search Notes{' '}
+          <Text dimColor>
+            ({matches.length} {matches.length === 1 ? 'match' : 'matches'})
+          </Text>
         </Text>
         <Text dimColor>Tab: {isTyping ? 'navigate list' : 'type query'} • Enter: open</Text>
       </Box>
-      <Box marginY={1}>
-        <Text color={isTyping ? 'yellow' : 'gray'}>Query: </Text>
+      <Box borderStyle="round" borderColor={isTyping ? 'cyan' : 'gray'} paddingX={1}>
+        <Text color={isTyping ? 'yellow' : 'gray'}>› </Text>
         <Text>{query}</Text>
-        {isTyping && <Text color="cyan">_</Text>}
+        {isTyping && <Text color="cyan">▍</Text>}
       </Box>
-      <Box flexDirection="column">
+      <Box flexDirection="column" marginTop={1}>
         {visible.length === 0 ? (
           <Text dimColor>No matching notes.</Text>
         ) : (

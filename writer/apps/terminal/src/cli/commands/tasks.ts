@@ -1,13 +1,14 @@
-import type { Command } from '@commander-js/extra-typings'
+import { Option, type Command } from '@commander-js/extra-typings'
 import type { KanbanCardPriority } from '@writr/core'
 import { NotFoundError, ValidationError } from '@writr/core'
 import { emit, withContext, type CliEnv } from '../context.js'
 import { formatJson, formatTable } from '../formatters.js'
 
 const joinArgs = (parts: string[] | undefined): string => (parts ?? []).join(' ').trim()
+const PRIORITY_CHOICES = ['low', 'medium', 'high'] as const
 
 export function registerTasks(program: Command, env: CliEnv): void {
-  const { io } = env
+  const { io, theme } = env
   const tasks = program.command('tasks').alias('task').description('Manage Kanban tasks')
 
   tasks
@@ -25,11 +26,23 @@ export function registerTasks(program: Command, env: CliEnv): void {
           query: opts.query
         })
         if (g.json) return io.stdout(formatJson(list))
-        if (list.length === 0) return io.stdout('No tasks found.')
+        if (list.length === 0) return io.stdout(theme.dim('No tasks found.'))
         io.stdout(
           formatTable(
             ['ID', 'BOARD', 'COLUMN', 'PRIORITY', 'TITLE'],
-            list.map((t) => [t.card.id, t.workspaceName, t.columnTitle, t.card.priority ?? 'low', t.card.text])
+            list.map((t) => {
+              const done = t.card.completed
+              const check = done && theme.enabled ? `${theme.green('✓')} ` : ''
+              const title = done && theme.enabled ? theme.dim(t.card.text) : t.card.text
+              return [
+                theme.id(t.card.id),
+                t.workspaceName,
+                theme.cyan(t.columnTitle),
+                theme.priority(t.card.priority ?? 'low'),
+                `${check}${title}`
+              ]
+            }),
+            { theme }
           )
         )
       })
@@ -51,12 +64,25 @@ export function registerTasks(program: Command, env: CliEnv): void {
         if (found.length > 1) throw new ValidationError(`Ambiguous task identifier "${needle}"`)
         const t = found[0]
         if (g.json) return io.stdout(formatJson(t))
-        const lines = [
-          `${t.card.text}  (${t.card.id})`,
-          `board: ${t.workspaceName}   column: ${t.columnTitle}   priority: ${t.card.priority ?? 'low'}${t.card.completed ? '   [completed]' : ''}`
+        const metaLine = [
+          `board: ${theme.bold(t.workspaceName)}`,
+          `column: ${theme.cyan(t.columnTitle)}`,
+          `priority: ${theme.priority(t.card.priority ?? 'low')}`,
+          t.card.completed ? (theme.enabled ? theme.green('[completed]') : '[completed]') : null
         ]
-        if (t.card.description) lines.push('', t.card.description)
-        for (const todo of t.card.todos ?? []) lines.push(`  [${todo.completed ? 'x' : ' '}] ${todo.text}`)
+          .filter(Boolean)
+          .join('   ')
+        const lines = [
+          `${theme.heading(t.card.text)}  ${theme.id(`(${t.card.id})`)}`,
+          metaLine
+        ]
+        if (t.card.description) lines.push(theme.rule(44), t.card.description)
+        for (const todo of t.card.todos ?? []) {
+          const box = todo.completed
+            ? theme.enabled ? theme.green('[✓]') : '[x]'
+            : theme.dim('[ ]')
+          lines.push(`  ${box} ${todo.completed ? theme.dim(todo.text) : todo.text}`)
+        }
         io.stdout(lines.join('\n'))
       })
     )
@@ -67,7 +93,7 @@ export function registerTasks(program: Command, env: CliEnv): void {
     .argument('<title...>')
     .option('-b, --board <board>', 'board id or name')
     .option('-c, --column <column>', 'column id or title')
-    .option('-p, --priority <priority>', 'low | medium | high')
+    .addOption(new Option('-p, --priority <priority>', 'task priority').choices([...PRIORITY_CHOICES]))
     .option('-d, --description <text>', 'task description')
     .action(async (title, opts, cmd) =>
       withContext(cmd, env, async (ctx, g) => {
@@ -80,7 +106,12 @@ export function registerTasks(program: Command, env: CliEnv): void {
           description: opts.description,
           priority: opts.priority as KanbanCardPriority | undefined
         })
-        emit(env, g, created, `Created task "${created.card.text}" (${created.card.id}) in ${created.columnTitle}`)
+        emit(
+          env,
+          g,
+          created,
+          theme.ok(`Created task "${created.card.text}" ${theme.id(`(${created.card.id})`)} in ${theme.cyan(created.columnTitle)}`)
+        )
       })
     )
 
@@ -93,9 +124,21 @@ export function registerTasks(program: Command, env: CliEnv): void {
     .action(async (taskId, opts, cmd) =>
       withContext(cmd, env, async (ctx, g) => {
         if (!opts.column) throw new ValidationError('Usage: writr tasks move <id> --column <col> [--position <n>]')
-        const position = opts.position !== undefined ? Number.parseInt(opts.position, 10) : undefined
+        let position: number | undefined
+        if (opts.position !== undefined) {
+          const parsed = Number.parseInt(opts.position, 10)
+          if (!Number.isFinite(parsed) || parsed < 0 || String(parsed) !== opts.position.trim()) {
+            throw new ValidationError(`Invalid --position value "${opts.position}". Expected a non-negative integer.`)
+          }
+          position = parsed
+        }
         const moved = await ctx.boardsService.moveTask(taskId, opts.column, position)
-        emit(env, g, moved, `Moved task "${moved.card.text}" (${moved.card.id}) -> ${moved.columnTitle}`)
+        emit(
+          env,
+          g,
+          moved,
+          theme.ok(`Moved task "${moved.card.text}" ${theme.id(`(${moved.card.id})`)} ${theme.dim('->')} ${theme.cyan(moved.columnTitle)}`)
+        )
       })
     )
 
@@ -105,7 +148,7 @@ export function registerTasks(program: Command, env: CliEnv): void {
     .argument('<id>')
     .option('--title <text>', 'new title')
     .option('-d, --description <text>', 'new description')
-    .option('-p, --priority <priority>', 'low | medium | high')
+    .addOption(new Option('-p, --priority <priority>', 'task priority').choices([...PRIORITY_CHOICES]))
     .option('--complete', 'mark completed')
     .option('--incomplete', 'mark not completed')
     .action(async (taskId, opts, cmd) =>
@@ -116,7 +159,12 @@ export function registerTasks(program: Command, env: CliEnv): void {
           priority: opts.priority as KanbanCardPriority | undefined,
           completed: opts.complete ? true : opts.incomplete ? false : undefined
         })
-        emit(env, g, updated, `Updated task "${updated.card.text}" (${updated.card.id})`)
+        emit(
+          env,
+          g,
+          updated,
+          theme.ok(`Updated task "${updated.card.text}" ${theme.id(`(${updated.card.id})`)}`)
+        )
       })
     )
 
@@ -128,7 +176,7 @@ export function registerTasks(program: Command, env: CliEnv): void {
     .action(async (taskId, _o, cmd) =>
       withContext(cmd, env, async (ctx, g) => {
         await ctx.boardsService.deleteTask(taskId)
-        emit(env, g, { deleted: true, id: taskId }, `Deleted task ${taskId}`)
+        emit(env, g, { deleted: true, id: taskId }, theme.ok(`Deleted task ${taskId}`))
       })
     )
 }

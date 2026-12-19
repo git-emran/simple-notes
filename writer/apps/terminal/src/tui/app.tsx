@@ -413,16 +413,39 @@ export const WritrTuiApp: React.FC<WritrTuiAppProps> = ({ ctx, initialBindings, 
     }
   })
 
-  const bodyHeight = Math.max(8, size.rows - 4)
+  const bodyHeight = Math.max(8, size.rows - 5)
   const modalsClosed = !showPalette && !showHelp && !isEditingExternal
+  const noteCount = useMemo(() => flattenFileNodes(tree).length, [tree])
+  const taskCount = useMemo(
+    () =>
+      kanbanState.workspaces.reduce(
+        (sum, b) => sum + b.columns.reduce((cSum, col) => cSum + col.cards.length, 0),
+        0
+      ),
+    [kanbanState]
+  )
+  const isErrorStatus = statusMessage.startsWith('Error') || statusMessage.toLowerCase().includes('failed')
+  const footerHints =
+    activeView === 'notes'
+      ? 'j/k:nav  r:read  e:edit  Ctrl+P:Palette  ?:Help  q:Quit'
+      : activeView === 'kanban'
+        ? 'h/l:col  m:move  Space:done  Ctrl+P:Palette  ?:Help  q:Quit'
+        : activeView === 'workspaces'
+          ? 'Enter:switch  n:add  d:rm  Ctrl+P:Palette  ?:Help  q:Quit'
+          : 'Tab:focus  Enter:open  Ctrl+P:Palette  q:Quit'
+  const compactFooterHints = 'Ctrl+P:Palette  ?:Help  q:Quit'
+  const vaultSummary =
+    size.columns >= 84
+      ? `${path.basename(vaultRoot) || vaultRoot} · ${noteCount} note${noteCount === 1 ? '' : 's'} · ${taskCount} task${taskCount === 1 ? '' : 's'}`
+      : path.basename(vaultRoot) || vaultRoot
 
   return (
     <Box flexDirection="column" width={size.columns} height={size.rows}>
       {/* Top Navigation & Vault Status Bar */}
-      <Box justifyContent="space-between" paddingX={1} borderStyle="single" borderColor="blue">
+      <Box justifyContent="space-between" paddingX={1} borderStyle="round" borderColor="cyan">
         <Box>
           <Text bold color="cyan">
-            WRITR
+            ◆ WRITR
           </Text>
           <Text dimColor> │ </Text>
           {(
@@ -445,7 +468,7 @@ export const WritrTuiApp: React.FC<WritrTuiAppProps> = ({ ctx, initialBindings, 
           ))}
         </Box>
         <Text dimColor wrap="truncate-end">
-          {path.basename(vaultRoot) || vaultRoot}
+          {vaultSummary}
         </Text>
       </Box>
 
@@ -566,9 +589,20 @@ export const WritrTuiApp: React.FC<WritrTuiAppProps> = ({ ctx, initialBindings, 
       </Box>
 
       {/* Bottom Footer / Status Bar */}
-      <Box justifyContent="space-between" paddingX={1}>
-        <Text color="green">{statusMessage || 'Ready'}</Text>
-        <Text dimColor>Ctrl+P:Palette  ?:Help  q:Quit</Text>
+      <Box flexDirection="column">
+        <Box paddingX={1}>
+          <Text dimColor>{'─'.repeat(Math.max(10, size.columns - 2))}</Text>
+        </Box>
+        <Box justifyContent="space-between" paddingX={1}>
+          <Text color={isErrorStatus ? 'red' : statusMessage ? 'green' : 'gray'}>
+            {statusMessage
+              ? `${isErrorStatus ? '✗' : '✓'} ${statusMessage}`
+              : '● Ready'}
+          </Text>
+          <Text dimColor>
+            {size.columns >= 88 ? footerHints : compactFooterHints}
+          </Text>
+        </Box>
       </Box>
     </Box>
   )

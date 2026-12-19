@@ -3,6 +3,7 @@ import path from 'node:path'
 import { createWritrContext, WRITR_META_DIR_NAME, type WritrContext } from '@writr/core'
 import type { Command } from '@commander-js/extra-typings'
 import { defaultOutputWriter, formatJson, type OutputWriter } from './formatters.js'
+import { createTheme, shouldUseColor, type Theme } from './theme.js'
 
 export interface CliRuntimeOptions {
   io?: OutputWriter
@@ -21,6 +22,7 @@ export type AnyCommand = Command<any, any, any>
 
 export interface CliEnv {
   io: OutputWriter
+  theme: Theme
   runtime: CliRuntimeOptions
 }
 
@@ -28,15 +30,18 @@ export interface GlobalOptions {
   json: boolean
   vault?: string
   yes: boolean
+  color?: boolean
 }
 
-export function makeEnv(runtime: CliRuntimeOptions): CliEnv {
-  return { io: runtime.io ?? defaultOutputWriter(), runtime }
+export function makeEnv(runtime: CliRuntimeOptions, noColorFlag = false): CliEnv {
+  const io = runtime.io ?? defaultOutputWriter(noColorFlag)
+  const colorEnabled = shouldUseColor(io.isTTY, noColorFlag)
+  return { io, theme: createTheme(colorEnabled), runtime }
 }
 
 export function globalsOf(cmd: AnyCommand): GlobalOptions {
   const o = cmd.optsWithGlobals() as Partial<GlobalOptions>
-  return { json: Boolean(o.json), vault: o.vault, yes: Boolean(o.yes) }
+  return { json: Boolean(o.json), vault: o.vault, yes: Boolean(o.yes), color: o.color }
 }
 
 /** Prints a result: JSON when --json, otherwise the human-readable string. */

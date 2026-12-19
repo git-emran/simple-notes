@@ -65,11 +65,11 @@ You can also override config directory via `WRITR_CONFIG_DIR=<dir>`.
 
 ## CLI Reference
 
-`writr --help` and `writr <command> --help` are authoritative. Global options: `-V, --vault <path>`, `-j, --json`, `--yes`, `-v, --version`.
+`writr --help` and `writr <command> --help` are authoritative. Global options: `-V, --vault <path>`, `-j, --json`, `--yes`, `--no-color`, `-v, --version`.
 
 ### Notes
 ```bash
-writr notes list | tree | path <id>
+writr notes list [--status <s>] [--tag <t>] [--pinned] | tree | path <id>
 writr notes create "Project Ideas"             # body from --content, --stdin, or piped stdin
 writr notes show "Project Ideas"
 writr notes edit "Project Ideas"               # external editor (nvim/$EDITOR), or --content / --stdin
@@ -81,7 +81,7 @@ writr notes canvas "Sketch"
 writr notes pin|unpin "a.md"
 writr notes delete "a.md"                      # moves to <vault>/.writr/trash
 writr notes delete "a.md" --permanent --yes    # irreversible
-writr notes search "typescript" --status active --tag core
+writr notes search "typescript" --status active --tag core --limit 10
 writr notes daily
 writr notes status "a.md" active               # active | "on hold" | completed | dropped | clear
 writr notes tag "a.md" roadmap
@@ -99,6 +99,7 @@ writr tasks list|show|create|move|update|delete ...
 writr workspace list | current | add <name> <path> | switch <name> | remove <name>
 writr ai models
 writr ai run "summarize" --note a.md --append      # streams to stdout; --out <file> to write a file
+writr ai chat --note a.md                          # interactive multi-turn REPL (/help, /note, /model, /save, /append, /clear, /exit)
 writr config list | get <key> | set <key> <value> | unset <key>    # keys: ai.key, ai.model, editor (--reveal shows secrets)
 writr completion bash|zsh|fish|powershell
 ```

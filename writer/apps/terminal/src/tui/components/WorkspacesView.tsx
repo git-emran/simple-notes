@@ -104,22 +104,24 @@ export const WorkspacesView: React.FC<WorkspacesViewProps> = ({
     { isActive: isFocused }
   )
 
+  const maxPathLen = Math.max(16, Math.floor(width * 0.52))
+
   return (
-    <Box flexDirection="column" height={height} width={width} borderStyle="single" borderColor="gray" paddingX={1}>
+    <Box flexDirection="column" height={height} width={width} borderStyle="round" borderColor="gray" paddingX={1}>
       <Box justifyContent="space-between">
         <Text bold color="cyan">
-          Workspaces ({workspaces.length})
+          ◆ Workspaces ({workspaces.length})
         </Text>
         <Text dimColor>Enter: switch • n: register new • d: remove</Text>
       </Box>
 
       {prompt && (
-        <Box borderStyle="single" borderColor="yellow" paddingX={1} marginTop={1}>
+        <Box borderStyle="round" borderColor="yellow" paddingX={1} marginTop={1}>
           {prompt.kind === 'add-name' && (
-            <Text color="yellow">Workspace name: {prompt.value}_ (Enter next)</Text>
+            <Text color="yellow">Workspace name: {prompt.value}▍ (Enter next)</Text>
           )}
           {prompt.kind === 'add-path' && (
-            <Text color="yellow">Directory path for "{prompt.name}": {prompt.value}_</Text>
+            <Text color="yellow">Directory path for "{prompt.name}": {prompt.value}▍</Text>
           )}
           {prompt.kind === 'confirm-remove' && (
             <Text color="red">Remove workspace "{prompt.target.name}" from list? [y/N]</Text>
@@ -130,18 +132,26 @@ export const WorkspacesView: React.FC<WorkspacesViewProps> = ({
       <Box flexDirection="column" marginTop={1}>
         {workspaces.map((ws, idx) => {
           const isSelected = idx === clamped
+          const displayPath =
+            ws.path.length > maxPathLen ? `…${ws.path.slice(-(maxPathLen - 1))}` : ws.path
           return (
             <Box key={ws.id} justifyContent="space-between">
-              <Text
-                color={isSelected ? 'black' : ws.active ? 'green' : undefined}
-                backgroundColor={isSelected ? 'cyan' : undefined}
-                bold={ws.active || isSelected}
-              >
-                {ws.active ? '● ' : '○ '}
-                {ws.name}
-                {ws.isDefault ? ' (default)' : ''}
+              <Box>
+                <Text
+                  color={isSelected ? 'black' : ws.active ? 'green' : undefined}
+                  backgroundColor={isSelected ? 'cyan' : undefined}
+                  bold={ws.active || isSelected}
+                >
+                  {isSelected ? '▸ ' : '  '}
+                  {ws.active ? '● ' : '○ '}
+                  {ws.name}
+                </Text>
+                {ws.active && <Text color="green"> active</Text>}
+                {ws.isDefault && <Text dimColor> default</Text>}
+              </Box>
+              <Text dimColor wrap="truncate-start">
+                {displayPath}
               </Text>
-              <Text dimColor>{ws.path}</Text>
             </Box>
           )
         })}

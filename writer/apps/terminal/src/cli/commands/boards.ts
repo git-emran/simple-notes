@@ -7,7 +7,7 @@ import { confirmAction } from '../prompt.js'
 const joinArgs = (parts: string[] | undefined): string => (parts ?? []).join(' ').trim()
 
 export function registerBoards(program: Command, env: CliEnv): void {
-  const { io } = env
+  const { io, theme } = env
   const boards = program.command('boards').alias('board').description('Manage Kanban boards')
 
   boards
@@ -18,16 +18,21 @@ export function registerBoards(program: Command, env: CliEnv): void {
       withContext(cmd, env, async (ctx, g) => {
         const state = await ctx.boardsService.listBoards()
         if (g.json) return io.stdout(formatJson(state))
+        if (state.workspaces.length === 0) return io.stdout(theme.dim('No boards found.'))
         io.stdout(
           formatTable(
             ['ACTIVE', 'ID', 'BOARD', 'COLUMNS', 'TASKS'],
-            state.workspaces.map((b) => [
-              b.id === state.activeWorkspaceId ? '*' : '',
-              b.id,
-              b.name,
-              b.columns.map((c) => `${c.title}(${c.cards.length})`).join(', '),
-              String(b.columns.reduce((sum, col) => sum + col.cards.length, 0))
-            ])
+            state.workspaces.map((b) => {
+              const isActive = b.id === state.activeWorkspaceId
+              return [
+                isActive ? (theme.enabled ? theme.cyan('●') : '*') : '',
+                theme.id(b.id),
+                isActive && theme.enabled ? theme.bold(b.name) : b.name,
+                theme.dim(b.columns.map((c) => `${c.title}(${c.cards.length})`).join(', ')),
+                String(b.columns.reduce((sum, col) => sum + col.cards.length, 0))
+              ]
+            }),
+            { theme, align: ['left', 'left', 'left', 'left', 'right'] }
           )
         )
       })
@@ -40,7 +45,12 @@ export function registerBoards(program: Command, env: CliEnv): void {
     .action(async (name, _o, cmd) =>
       withContext(cmd, env, async (ctx, g) => {
         const created = await ctx.boardsService.createBoard(joinArgs(name))
-        emit(env, g, created, `Created board "${created.name}" (${created.id})`)
+        emit(
+          env,
+          g,
+          created,
+          theme.ok(`Created board "${created.name}" ${theme.dim(`(${created.id})`)}`)
+        )
       })
     )
 
@@ -51,7 +61,12 @@ export function registerBoards(program: Command, env: CliEnv): void {
     .action(async (target, _o, cmd) =>
       withContext(cmd, env, async (ctx, g) => {
         const board = await ctx.boardsService.switchBoard(joinArgs(target))
-        emit(env, g, board, `Switched active board to "${board.name}" (${board.id})`)
+        emit(
+          env,
+          g,
+          board,
+          theme.ok(`Switched active board to "${board.name}" ${theme.dim(`(${board.id})`)}`)
+        )
       })
     )
 
@@ -62,8 +77,9 @@ export function registerBoards(program: Command, env: CliEnv): void {
     .action(async (target, _o, cmd) =>
       withContext(cmd, env, async (ctx, g) => {
         const name = joinArgs(target)
+        await confirmAction(env, g, `Delete board "${name}" and all its tasks?`)
         await ctx.boardsService.deleteBoard(name)
-        emit(env, g, { deleted: true, board: name }, `Deleted board "${name}"`)
+        emit(env, g, { deleted: true, board: name }, theme.ok(`Deleted board "${name}"`))
       })
     )
 
@@ -77,7 +93,12 @@ export function registerBoards(program: Command, env: CliEnv): void {
         const text = joinArgs(title)
         if (!text) throw new ValidationError('Usage: writr boards add-column <title> [--board <id>]')
         const col = await ctx.boardsService.addColumn(text, opts.board)
-        emit(env, g, col, `Added column "${col.title}" (${col.id})`)
+        emit(
+          env,
+          g,
+          col,
+          theme.ok(`Added column "${col.title}" ${theme.dim(`(${col.id})`)}`)
+        )
       })
     )
 
@@ -90,7 +111,12 @@ export function registerBoards(program: Command, env: CliEnv): void {
     .action(async (column, newTitle, opts, cmd) =>
       withContext(cmd, env, async (ctx, g) => {
         const col = await ctx.boardsService.renameColumn(column, joinArgs(newTitle), opts.board)
-        emit(env, g, col, `Renamed column to "${col.title}" (${col.id})`)
+        emit(
+          env,
+          g,
+          col,
+          theme.ok(`Renamed column to "${col.title}" ${theme.dim(`(${col.id})`)}`)
+        )
       })
     )
 
@@ -104,7 +130,7 @@ export function registerBoards(program: Command, env: CliEnv): void {
         const name = joinArgs(column)
         await confirmAction(env, g, `Delete column "${name}" and all its tasks?`)
         await ctx.boardsService.deleteColumn(name, opts.board)
-        emit(env, g, { deleted: true, column: name }, `Deleted column "${name}"`)
+        emit(env, g, { deleted: true, column: name }, theme.ok(`Deleted column "${name}"`))
       })
     )
 }

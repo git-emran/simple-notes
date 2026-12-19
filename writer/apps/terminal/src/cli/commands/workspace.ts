@@ -6,7 +6,7 @@ import { formatJson, formatTable } from '../formatters.js'
 const joinArgs = (parts: string[] | undefined): string => (parts ?? []).join(' ').trim()
 
 export function registerWorkspace(program: Command, env: CliEnv): void {
-  const { io } = env
+  const { io, theme } = env
   const ws = program.command('workspace').alias('workspaces').description('Manage note vaults (workspaces)')
 
   ws.command('list')
@@ -16,7 +16,17 @@ export function registerWorkspace(program: Command, env: CliEnv): void {
       withContext(cmd, env, async (ctx, g) => {
         const list = await ctx.workspaceService.listWorkspaces()
         if (g.json) return io.stdout(formatJson(list))
-        io.stdout(formatTable(['ACTIVE', 'NAME', 'PATH'], list.map((w) => [w.active ? '*' : '', w.name, w.path])))
+        io.stdout(
+          formatTable(
+            ['ACTIVE', 'NAME', 'PATH'],
+            list.map((w) => [
+              w.active ? (theme.enabled ? theme.cyan('●') : '*') : '',
+              w.active && theme.enabled ? theme.bold(w.name) : w.name,
+              theme.dim(w.path)
+            ]),
+            { theme }
+          )
+        )
       })
     )
 
@@ -36,7 +46,12 @@ export function registerWorkspace(program: Command, env: CliEnv): void {
     .action(async (name, dirPath, _o, cmd) =>
       withContext(cmd, env, async (ctx, g) => {
         const added = await ctx.workspaceService.addWorkspace(name, dirPath)
-        emit(env, g, added, `Added workspace "${added.name}" -> ${added.path}`)
+        emit(
+          env,
+          g,
+          added,
+          theme.ok(`Added workspace "${added.name}" ${theme.dim('->')} ${theme.path(added.path)}`)
+        )
       })
     )
 
@@ -46,7 +61,12 @@ export function registerWorkspace(program: Command, env: CliEnv): void {
     .action(async (target, _o, cmd) =>
       withContext(cmd, env, async (ctx, g) => {
         const switched = await ctx.workspaceService.switchWorkspace(joinArgs(target))
-        emit(env, g, switched, `Switched workspace to "${switched.name}" (${switched.path})`)
+        emit(
+          env,
+          g,
+          switched,
+          theme.ok(`Switched workspace to "${switched.name}" ${theme.dim(`(${switched.path})`)}`)
+        )
       })
     )
 
@@ -59,7 +79,7 @@ export function registerWorkspace(program: Command, env: CliEnv): void {
         const target = joinArgs(name)
         const removed = await ctx.workspaceService.removeWorkspace(target)
         if (!removed) throw new NotFoundError(`Workspace "${target}"`)
-        emit(env, g, { removed: true, target }, `Removed workspace "${target}"`)
+        emit(env, g, { removed: true, target }, theme.ok(`Removed workspace "${target}"`))
       })
     )
 }

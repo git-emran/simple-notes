@@ -260,17 +260,21 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
   )
   const visibleColumns = filteredColumns.slice(windowStart, windowStart + maxVisibleCols)
   const colWidth = Math.max(22, Math.floor(width / Math.max(1, visibleColumns.length)))
-  const maxCardsPerCol = Math.max(3, Math.floor((height - 7) / 3))
+  const maxCardsPerCol = Math.max(3, Math.floor((height - 8) / 3))
+  const activeBoardIdx = Math.max(
+    0,
+    kanbanState.workspaces.findIndex((w) => w.id === activeBoard?.id)
+  )
 
   return (
     <Box flexDirection="column" height={height} width={width}>
       <Box justifyContent="space-between" paddingX={1}>
         <Box>
           <Text bold color="cyan">
-            Board: {activeBoard?.name ?? 'Default'}
+            ◆ {activeBoard?.name ?? 'Default'}
           </Text>
           <Text dimColor>
-            {'  '}({kanbanState.workspaces.length} boards, use [/] to switch, b: new board)
+            {'  '}({activeBoardIdx + 1}/{Math.max(1, kanbanState.workspaces.length)} · [/] switch · b: new board)
           </Text>
         </Box>
         <Text dimColor>
@@ -279,18 +283,18 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
       </Box>
 
       {prompt && (
-        <Box borderStyle="single" borderColor="yellow" paddingX={1}>
+        <Box borderStyle="round" borderColor="yellow" paddingX={1}>
           {prompt.kind === 'create-task' && (
-            <Text color="yellow">New task in {activeColumn?.title}: {prompt.value}_</Text>
+            <Text color="yellow">New task in {activeColumn?.title}: {prompt.value}▍</Text>
           )}
           {prompt.kind === 'edit-task' && (
-            <Text color="yellow">Edit task title: {prompt.value}_</Text>
+            <Text color="yellow">Edit task title: {prompt.value}▍</Text>
           )}
           {prompt.kind === 'create-board' && (
-            <Text color="yellow">New board name: {prompt.value}_</Text>
+            <Text color="yellow">New board name: {prompt.value}▍</Text>
           )}
           {prompt.kind === 'filter' && (
-            <Text color="yellow">Filter tasks (empty to clear): {prompt.value}_</Text>
+            <Text color="yellow">Filter tasks (empty to clear): {prompt.value}▍</Text>
           )}
           {prompt.kind === 'confirm-delete' && (
             <Text color="red">Delete task "{prompt.card.text}"? [y/N]</Text>
@@ -310,12 +314,13 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
         {visibleColumns.map((col) => {
           const isCurrentCol = col.id === activeColumn?.id
           const cardsSlice = col.cards.slice(0, maxCardsPerCol)
+          const hiddenCount = Math.max(0, col.cards.length - cardsSlice.length)
           return (
             <Box
               key={col.id}
               flexDirection="column"
               width={colWidth}
-              borderStyle="single"
+              borderStyle="round"
               borderColor={isCurrentCol ? 'cyan' : 'gray'}
               paddingX={1}
             >
@@ -323,7 +328,7 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
                 <Text bold color={isCurrentCol ? 'cyan' : 'white'}>
                   {col.title}
                 </Text>
-                <Text dimColor>({col.cards.length})</Text>
+                <Text dimColor>{col.cards.length}</Text>
               </Box>
               <Box flexDirection="column" marginTop={1}>
                 {cardsSlice.length === 0 ? (
@@ -331,7 +336,7 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
                 ) : (
                   cardsSlice.map((card, cIdx) => {
                     const isSelected = isCurrentCol && cIdx === clampedCardIdx
-                    const badge = card.completed ? '[x]' : '[ ]'
+                    const badge = card.completed ? '✓' : '○'
                     const titleText = `${badge} ${card.text}`
                     const clipped =
                       titleText.length > colWidth - 6
@@ -340,7 +345,7 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
                     return (
                       <Box key={card.id} flexDirection="column" marginBottom={0}>
                         <Text
-                          color={isSelected ? 'black' : undefined}
+                          color={isSelected ? 'black' : card.completed ? 'gray' : undefined}
                           backgroundColor={isSelected ? 'cyan' : undefined}
                           bold={isSelected}
                         >
@@ -356,6 +361,9 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
                       </Box>
                     )
                   })
+                )}
+                {hiddenCount > 0 && (
+                  <Text dimColor>{'  '}+{hiddenCount} more</Text>
                 )}
               </Box>
             </Box>

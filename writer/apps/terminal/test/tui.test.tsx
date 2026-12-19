@@ -119,7 +119,8 @@ test('WritrTuiApp renders Notes without pane borders, supports r-to-read, Comman
     // Switch to Kanban view (key '2')
     mark = streams.mark()
     streams.sendKey('2')
-    await waitForOutput(() => streams.outputSince(mark), /Ship TUI tests/)
+    const kanbanOut = await waitForOutput(() => streams.outputSince(mark), /Ship TUI tests/)
+    assert.match(kanbanOut, /○ Ship TUI tests/)
 
     // Open Help overlay (key '?')
     mark = streams.mark()
@@ -128,6 +129,27 @@ test('WritrTuiApp renders Notes without pane borders, supports r-to-read, Comman
     assert.match(helpOut, /Read selected note/)
     streams.sendKey('?')
     await tick(40)
+
+    // Switch to Workspaces view (key '3')
+    mark = streams.mark()
+    streams.sendKey('3')
+    const wsOut = await waitForOutput(() => streams.outputSince(mark), /◆ Workspaces/)
+    assert.match(wsOut, /active/)
+
+    // Switch to Search view (key '4')
+    mark = streams.mark()
+    streams.sendKey('4')
+    const searchOut = await waitForOutput(() => streams.outputSince(mark), /◆ Search Notes/)
+    assert.match(searchOut, /match/)
+
+    // Use Ctrl+P Command Palette from Search view to switch back to Notes, then quit
+    mark = streams.mark()
+    streams.sendKey('\x10')
+    await waitForOutput(() => streams.outputSince(mark), /Command Palette/)
+    streams.sendKey('Notes Browser')
+    await tick(40)
+    streams.sendKey('\r')
+    await waitForOutput(() => streams.outputSince(mark), /Notes \(1\)/)
 
     // Quit cleanly with 'q'
     streams.sendKey('q')
