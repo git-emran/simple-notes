@@ -151,11 +151,22 @@ test('WritrTuiApp renders Notes without pane borders, supports r-to-read, Comman
     streams.sendKey('\r')
     await waitForOutput(() => streams.outputSince(mark), /Notes \(1\)/)
 
-    // Quit cleanly with 'q'
+    // Pressing 'q' opens quit confirmation; 'n' cancels and returns to Notes
+    mark = streams.mark()
     streams.sendKey('q')
+    await waitForOutput(() => streams.outputSince(mark), /Quit Writr\?/)
+    mark = streams.mark()
+    streams.sendKey('n')
+    await waitForOutput(() => streams.outputSince(mark), /Notes \(1\)/)
+
+    // Confirm quit with 'q' followed by 'y'
+    mark = streams.mark()
+    streams.sendKey('q')
+    await waitForOutput(() => streams.outputSince(mark), /Quit Writr\?/)
+    streams.sendKey('y')
     await Promise.race([
       instance.waitUntilExit(),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('TUI did not exit on q')), 2000))
+      new Promise((_, reject) => setTimeout(() => reject(new Error('TUI did not exit on q -> y')), 2000))
     ])
   } finally {
     instance.unmount()

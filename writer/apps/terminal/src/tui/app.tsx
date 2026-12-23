@@ -56,6 +56,7 @@ export const WritrTuiApp: React.FC<WritrTuiAppProps> = ({ ctx, initialBindings, 
 
   const [showPalette, setShowPalette] = useState(false)
   const [showHelp, setShowHelp] = useState(false)
+  const [showQuitConfirm, setShowQuitConfirm] = useState(false)
   const [isEditingExternal, setIsEditingExternal] = useState(false)
   const [statusMessage, setStatusMessage] = useState<string>('')
 
@@ -372,6 +373,15 @@ export const WritrTuiApp: React.FC<WritrTuiAppProps> = ({ ctx, initialBindings, 
       return
     }
 
+    if (showQuitConfirm) {
+      if (input.toLowerCase() === 'y' || key.return) {
+        exit()
+      } else if (input.toLowerCase() === 'n' || key.escape) {
+        setShowQuitConfirm(false)
+      }
+      return
+    }
+
     if (matchesAction(initialBindings, 'commandPalette', input, key) && !showHelp) {
       if (activeView === 'search' && input === ':') return
       setShowPalette((prev) => !prev)
@@ -393,7 +403,7 @@ export const WritrTuiApp: React.FC<WritrTuiAppProps> = ({ ctx, initialBindings, 
       return
     }
     if (matchesAction(initialBindings, 'quit', input, key)) {
-      exit()
+      setShowQuitConfirm(true)
       return
     }
     if (matchesAction(initialBindings, 'switchNotes', input, key)) {
@@ -414,7 +424,7 @@ export const WritrTuiApp: React.FC<WritrTuiAppProps> = ({ ctx, initialBindings, 
   })
 
   const bodyHeight = Math.max(8, size.rows - 5)
-  const modalsClosed = !showPalette && !showHelp && !isEditingExternal
+  const modalsClosed = !showPalette && !showHelp && !showQuitConfirm && !isEditingExternal
   const noteCount = useMemo(() => flattenFileNodes(tree).length, [tree])
   const taskCount = useMemo(
     () =>
@@ -490,6 +500,31 @@ export const WritrTuiApp: React.FC<WritrTuiAppProps> = ({ ctx, initialBindings, 
               maxWidth={size.columns}
               onClose={() => setShowHelp(false)}
             />
+          </Box>
+        ) : showQuitConfirm ? (
+          <Box justifyContent="center" alignItems="center" flexGrow={1}>
+            <Box
+              flexDirection="column"
+              borderStyle="round"
+              borderColor="yellow"
+              paddingX={2}
+              paddingY={1}
+            >
+              <Text bold color="yellow">
+                Quit Writr?
+              </Text>
+              <Box marginTop={1}>
+                <Text>Are you sure you want to exit? </Text>
+                <Text bold color="green">
+                  [y/Enter]
+                </Text>
+                <Text> Quit  </Text>
+                <Text bold color="red">
+                  [n/Esc]
+                </Text>
+                <Text> Cancel</Text>
+              </Box>
+            </Box>
           </Box>
         ) : activeView === 'notes' ? (
           <NotesView
